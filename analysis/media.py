@@ -897,8 +897,40 @@ def nitrogen_module_partition(exclude=("V_P10_R3", "NV_P10_R2", "NV_P10_R4")):
     return t
 
 
+# Vitamin and cofactor pathways of the abundant media genomes (Orkun, Nov 2026): pathwise
+# completeness of each pathway (encoded at >= C.ENCODING) against the genome's mean share
+# of mapped coverage in the P10 cultures of each medium (shared reference, pipeline/09).
+VITAMIN_MODULES = {"M00123": "biotin (BioI)", "M00950": "biotin (BioU)", "M00577": "biotin (BioW)",
+                   "M00122": "cobalamin, aerobic", "M00924": "cobalamin, anaerobic",
+                   "M00127": "thiamine", "M00899": "thiamine salvage", "M00119": "pantothenate",
+                   "M00124": "pyridoxal-P", "M00125": "riboflavin", "M00126": "folate", "M00912": "NAD"}
+
+
+def vitamin_table(min_share: float = 2.0) -> pd.DataFrame:
+    cov, _, phylum, _ = shared_reference()
+    q = pd.read_csv(C.DATA / "media_mag_quality.csv", index_col=0)
+    mq = pd.read_csv(C.DATA / "mag_quality.tsv", sep="\t", index_col=0)
+    genus = pd.concat([q.t_genus, mq.genus]).reindex(cov.index)
+    mods = pd.read_csv(C.DATA / "media_mag_modules.csv").pivot_table(
+        index="module", columns="bin", values="pathwise_module_completeness")
+    enr = pd.read_csv(C.DATA / "mag_module_pathwise_completeness.tsv", sep="\t", index_col=0)
+    comp = pd.concat([mods, enr], axis=1).reindex(index=list(VITAMIN_MODULES), columns=cov.index)
+    p10 = [c for c in cov.columns if "_P10_" in c and c not in ("NV_P10_R3",)]
+    rel = 100 * cov[p10] / cov[p10].sum()
+    share = pd.DataFrame({m: rel[[c for c in p10 if c.split("_")[0] == m]].mean(1)
+                          for m in ("V", "NV", "NVNN")})
+    keep = share.index[share.max(1) >= min_share]
+    out = pd.concat([pd.DataFrame({"phylum": phylum.reindex(keep), "genus": genus.reindex(keep)}),
+                     share.loc[keep].round(1).add_prefix("% coverage "),
+                     comp[keep].T.round(2).rename(columns=VITAMIN_MODULES)], axis=1)
+    out = out.sort_values(["phylum", "% coverage V"], ascending=[True, False])
+    out.to_csv(C.OUT / "media_vitamin_pathways.csv")
+    return out
+
+
 def main() -> None:
     run_media()
+    vitamin_table()
     run_trajectories()
     run_shared_partition()
     run_functional_trajectories()

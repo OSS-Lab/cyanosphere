@@ -944,16 +944,18 @@ def f4_two_metrics(ax, res, names):
     return dict(both=int((sc & sv).sum()), count_only=int((sc & ~sv).sum()), coverage_only=int((sv & ~sc).sum()))
 
 
-def f4_convergence(ax, tax, mcov, mcnt):
-    """Bray-Curtis distance between every pair of P10 cultures, for composition (RpS16)
+def f4_convergence(ax, tax, mcov, mcnt, brackets=True):
+    """Similarity (1 - Bray-Curtis) between every pair of P10 cultures, for composition (RpS16)
     and function (both metrics, each sample divided by its total): pairs within V, within
     NV, within NVNN, and pairs from different media. R2 and p: PERMANOVA on the same
-    distances (fraction of the variation explained by the medium)."""
+    distances (fraction of the variation explained by the medium). Brackets: two-sided
+    permutation test of the group labels (C.pairwise_group_test), FDR-adjusted within each
+    set; the pairs share samples, so a rank-sum test on them would be anticonservative."""
     from scipy.spatial.distance import pdist, squareform
     sets = [("Composition (RpS16)", tax), ("Function, coverage-based", C.compositional(mcov)),
-            ("Function, relative pathway copies", C.compositional(mcnt))]
+            ("Function, count-based", C.compositional(mcnt))]
     kinds = ["V", "NV", "NVNN", "between"]
-    rows, stats = [], []
+    rows, stats, tests = [], [], []
     rng = np.random.default_rng(3)
     for lab, m in sets:
         g = media_groups(list(m.columns))
@@ -962,11 +964,17 @@ def f4_convergence(ax, tax, mcov, mcnt):
         of = {s_: k for k, v in g.items() for s_ in v}
         for i, a in enumerate(cols):
             for b in cols[i + 1:]:
-                rows.append(dict(set=lab, kind=of[a] if of[a] == of[b] else "between", d=D.loc[a, b]))
+                rows.append(dict(set=lab, kind=of[a] if of[a] == of[b] else "between", d=1 - D.loc[a, b]))
         r = C.bray_pcoa(m, g)
         n, k = len(cols), len(g)
         stats.append((r["F"] * (k - 1) / (r["F"] * (k - 1) + (n - k)), r["p"]))
+        t = C.pairwise_group_test(1 - D, g)      # similarity, to match the plotted axis
+        t.insert(0, "set", lab)
+        tests.append(t)
     d = pd.DataFrame(rows)
+    tests = pd.concat(tests, ignore_index=True)
+
+    # --- boxes and points -------------------------------------------------------------
     for i, (lab, _) in enumerate(sets):
         x_set = i * 5.2
         for j, kind in enumerate(kinds):
@@ -979,20 +987,57 @@ def f4_convergence(ax, tax, mcov, mcnt):
                        medianprops=dict(color="#222222", lw=1.2), whiskerprops=dict(color="#555555", lw=0.6),
                        capprops=dict(color="#555555", lw=0.6))
             ax.scatter(x + rng.uniform(-0.17, 0.17, len(sub)), sub, s=7, color=col, lw=0, alpha=0.9, zorder=3)
+
+    # --- significance brackets --------------------------------------------------------
+    # Drawn above the data: the three "within a medium vs between media" comparisons first
+    # (these test convergence), then the three comparisons between media.
+    ix = {k: j for j, k in enumerate(kinds)}
+    comparisons = [("V", "NV"), ("V", "NVNN"), ("NV", "NVNN"),
+                   ("V", "between"), ("NV", "between"), ("NVNN", "between")]
+    comparisons.sort(key=lambda ab: abs(ix[ab[0]] - ix[ab[1]]))   # nest: shortest span lowest
+    top = 1.0
+    if brackets:
+        h, pad = 0.046, 0.015                       # bracket spacing and tick height
+        for i, (lab, _) in enumerate(sets):
+            x_set, y = i * 5.2, 1.015
+            sub = tests[tests.set == lab].set_index(["a", "b"])
+            for a, b in comparisons:
+                row = sub.loc[(a, b)] if (a, b) in sub.index else (
+                    sub.loc[(b, a)] if (b, a) in sub.index else None)
+                if row is None:
+                    continue
+                xa, xb = x_set + ix[a], x_set + ix[b]
+                sig = float(row["q"]) < 0.05
+                ax.plot([xa, xa, xb, xb], [y, y + pad, y + pad, y], clip_on=False, zorder=4,
+                        lw=0.7 if sig else 0.5, color="#444444" if sig else "#b5b5b5")
+                ax.text((xa + xb) / 2, y + pad + 0.002, C.stars(float(row["q"])),
+                        ha="center", va="bottom", clip_on=False, zorder=4,
+                        fontsize=7.2 if sig else 5.2,
+                        fontweight="bold" if sig else "normal",
+                        color="#222222" if sig else "#999999")
+                y += h
+            top = max(top, y)
+
+    # --- titles above the brackets ----------------------------------------------------
+    for i, (lab, _) in enumerate(sets):
+        x_set = i * 5.2
         pv = stats[i][1]
         ptxt = f"$p$ = {pv:.3f}" if pv >= 0.001 else "$p$ < 0.001"
-        ax.text(x_set + 1.5, 1.13, lab, ha="center", va="bottom", fontsize=6.8, fontweight="bold")
-        ax.text(x_set + 1.5, 1.03, f"medium explains $R^2$ = {stats[i][0]:.2f}, {ptxt}",
+        ax.text(x_set + 1.5, top + 0.10, lab, ha="center", va="bottom", fontsize=6.8, fontweight="bold")
+        ax.text(x_set + 1.5, top + 0.02, f"medium explains $R^2$ = {stats[i][0]:.2f}, {ptxt}",
                 ha="center", va="bottom", fontsize=5.8, color="#444444")
     ticks = [i * 5.2 + j for i in range(len(sets)) for j in range(len(kinds))]
     ax.set_xticks(ticks, ["within\nV", "within\nNV", "within\nNVNN", "between\nmedia"] * len(sets),
                   fontsize=5.8)
-    for t, kind in zip(ax.get_xticklabels(), kinds * len(sets)):
-        t.set_color(MEDIA.get(kind, "#555555"))
-    ax.set_xlim(-0.7, (len(sets) - 1) * 5.2 + 3.7); ax.set_ylim(0, 1.0)
-    ax.set_ylabel("Bray-Curtis distance\nbetween two cultures")
+    for t_, kind in zip(ax.get_xticklabels(), kinds * len(sets)):
+        t_.set_color(MEDIA.get(kind, "#555555"))
+    ax.set_xlim(-0.7, (len(sets) - 1) * 5.2 + 3.7)
+    ax.set_ylim(0, 1.0)
+    ax.spines["left"].set_bounds(0, 1.0)
+    ax.set_yticks(np.arange(0, 1.01, 0.25))
+    ax.set_ylabel("Similarity of two cultures\n(1 \u2212 Bray\u2013Curtis)")
     ax.spines[["top", "right"]].set_visible(False)
-    return d.groupby(["set", "kind"]).d.median().unstack().round(3), stats
+    return d.groupby(["set", "kind"]).d.median().unstack().round(3), stats, tests
 
 
 # Fig 4E rows: the functions of Fig 3E that the media share, plus every module
@@ -1311,7 +1356,7 @@ def f2_bars(ax, ph):
     ax.set_xticks(x, F2_ORDER, rotation=90, fontsize=5.4)
     ax.set_xlim(x[0] - 0.6, x[-1] + 0.6)
     ax.set_ylim(0, 1)
-    ax.set_ylabel("Relative coverage", fontsize=6.5, labelpad=2)
+    ax.set_ylabel("Relative RpL19 coverage", fontsize=6.5, labelpad=2)
     ax.tick_params(axis="x", length=0, pad=2)
     ax.tick_params(axis="y", labelsize=6)
     for g, members in (("Enrichment", C.ENRICHMENT), ("Source", C.SOURCE)):
@@ -1372,7 +1417,7 @@ def f2_pcoa(ax, mat, arrows, label, color=None, min_share=0.01):
                 disp_p=r["disp_p"], **{f"centroid_{k}": v for k, v in r["centroid_dist"].items()})
 
 
-def f2_rank_pcoa(ax, mat, title):
+def f2_rank_pcoa(ax, mat, title, compact=False):
     """Bray-Curtis PCoA at one rank with 95% ellipses; PERMANOVA R2 is the share of the
     variation between samples explained by reservoir vs enrichment (the separation)."""
     groups = {"Source": C.SOURCE, "Enrichment": C.ENRICHMENT}
@@ -1383,10 +1428,11 @@ def f2_rank_pcoa(ax, mat, title):
         ax.scatter(xy[:, 0], xy[:, 1], s=14, marker=F2_MARKER[g], color=C.GROUP_COLOR[g],
                    edgecolor="#333333" if g == "Enrichment" else "white", lw=0.4, zorder=3)
     ax.set_title(title, fontsize=7, fontweight="bold", pad=9)
-    ax.text(0.5, 1.0, f"$R^2$ = {r['R2']:.2f}, {fmt_p(r['p'])}", transform=ax.transAxes,
-            ha="center", va="bottom", fontsize=6, color="#444444")
-    ax.set_xlabel(f"PCo1 ({r['explained'][0]:.0f}%)", fontsize=6.5, labelpad=1)
-    ax.set_ylabel(f"PCo2 ({r['explained'][1]:.0f}%)", fontsize=6.5, labelpad=1)
+    lab = f"$R^2$ = {r['R2']:.2f}" if compact else f"$R^2$ = {r['R2']:.2f}, {fmt_p(r['p'])}"
+    ax.text(0.5, 1.0, lab, transform=ax.transAxes, ha="center", va="bottom", fontsize=6, color="#444444")
+    fs = 5.8 if compact else 6.5
+    ax.set_xlabel(f"PCo1 ({r['explained'][0]:.0f}%)", fontsize=fs, labelpad=1)
+    ax.set_ylabel(f"PCo2 ({r['explained'][1]:.0f}%)", fontsize=fs, labelpad=0 if compact else 1)
     ax.margins(0.15)
     score_ticks(ax)
     ax.spines[["top", "right"]].set_visible(False)
@@ -1470,11 +1516,14 @@ def f2_dominant(ax):
 F2_ECOPHYLO_LEGEND = [      # colours as drawn in data/schematics/fig2A_ecophylo.pdf
     ("Sample group", [("Enrichment (8)", "#75b79e"), ("Source (8)", "#31326f")]),
     ("RpL19 sequence from", [("contigs (508)", "#808080"), ("MAGs (151)", "#ff99ff")]),
-    ("Phylum", [(p, c) for p, c in C.PHYLUM_COLOR.items() if p != "Other"]),
+    ("Phylum", [(p, c) for p, c in C.PHYLUM_COLOR.items() if p not in ("Other", "Unknown")]
+     # drawn on the anvi'o tree but missing from its key (tip order checked against the tree)
+     + [("Acidobacteriota", "#6a3d9a"), ("Chlamydiota", "#d4d42f"),
+        ("other phyla (panel B)", C.PHYLUM_COLOR["Other"]), ("no assigned taxonomy", "#000000")]),
 ]
 
 
-def f2_ecophylo_legend(pg, x, y, dy=11.4, gap=9):
+def f2_ecophylo_legend(pg, x, y, dy=10.2, gap=7):
     """Legends of the EcoPhylo panel at the figure's legend size, spread over the panel height."""
     for k, (head, items) in enumerate(F2_ECOPHYLO_LEGEND):
         pg.text(x, y, head, fontsize=6.6, fontweight="bold", ha="left")
@@ -1487,7 +1536,10 @@ def f2_ecophylo_legend(pg, x, y, dy=11.4, gap=9):
         y += gap
 
 
-def compose_fig2():
+F2C_LEVELS = (("class", "Class"), ("order", "Order"), ("population", "Population"))
+
+
+def compose_fig2(levels=F2C_LEVELS, out="FIG2.pdf"):
     """Fig 2: A EcoPhylo (anvi'o, vector crop); B phylum composition; C Bray-Curtis PCoA at
     class and at order (separation from the reservoir, PERMANOVA R2) with, under each, the
     coverage shared by every pair of enrichments and of reservoir samples on the same
@@ -1501,17 +1553,20 @@ def compose_fig2():
     W, H = 510, 448
     Y0, Y1 = 304, 414
     pg = Page(W, H)
-    pg.letter(4, 272, "B"); pg.title(84, 272, "Phylum composition")
+    pg.letter(4, 272, "B"); pg.title(84, 272, "Phylum composition (RpL19)")
     f2_bars(pg.ax(30, Y0, 140, Y1), ph)
-    pg.letter(146, 272, "C"); pg.title(266, 272, "Separation and convergence")
+    pg.letter(146, 272, "C"); pg.title(266, 272, "Separation and convergence (RpL19)")
     rows = {}
-    for lev, t, x0 in (("class", "Class", 192), ("order", "Order", 278)):
-        r = f2_rank_pcoa(pg.ax(x0, Y0, x0 + 56, Y0 + 46), lt[lev], t)
-        med = f2_pair_strip(pg.ax(x0, Y1 - 36, x0 + 56, Y1), lt[lev], ylabels=(lev == "class"))
+    # two columns (class, order) at 56 pt, or three (with populations) at 44 pt
+    w_, gap_, x_ = (56, 30, 192) if len(levels) == 2 else (40, 16, 184)
+    for i_, (lev, t) in enumerate(levels):
+        x0 = x_ + i_ * (w_ + gap_)
+        r = f2_rank_pcoa(pg.ax(x0, Y0, x0 + w_, Y0 + 46), lt[lev], t, compact=len(levels) > 2)
+        med = f2_pair_strip(pg.ax(x0, Y1 - 36, x0 + w_, Y1), lt[lev], ylabels=(i_ == 0))
         rows[lev] = dict(R2=r["R2"], p=r["p"], disp_p=r["disp_p"], shared_E=med["Enrichment"],
                          shared_S=med["Source"])
     pg.text(268, Y1 + 13, SIMILARITY_LABEL, fontsize=6.5, ha="center")
-    pg.letter(346, 272, "D"); pg.title(430, 272, "Dominant populations")
+    pg.letter(346, 272, "D"); pg.title(428, 272, "Dominant cyanobacterial populations")
     winners, sm = f2_dominant(pg.ax(392, Y0, 486, Y1))
     cax = pg.ax(491, Y0 + 6, 494, Y1 - 6)
     cb = pg.fig.colorbar(sm, cax=cax, ticks=[0.01, 1, 100])
@@ -1530,7 +1585,7 @@ def compose_fig2():
         if t.get_fontsize() == 8 and t.get_fontweight() == "bold":
             continue                          # panel titles stay at 8 pt, as the EcoPhylo title
         t.set_fontsize(t.get_fontsize() * 1.08)
-    pg.save(C.OUT / "FIG2.pdf", {"fig2A_ecophylo": ((112, 0, 496, 266), (118, 0, 586, 324))})
+    pg.save(C.OUT / out, {"fig2A_ecophylo": ((112, 0, 496, 266), (118, 0, 586, 324))})
     tops = ph.loc[["Cyanobacteriota", "Pseudomonadota", "Actinomycetota", "Bacteroidota"]]
     out = pd.DataFrame({g: tops[m].apply(lambda r: f"{100 * r.min():.0f}-{100 * r.max():.0f}%", axis=1)
                         for g, m in (("Source", C.SOURCE), ("Enrichment", C.ENRICHMENT))})
@@ -1601,9 +1656,9 @@ def compose_fig1():
     W, H = 510, 378
     pg = Page(W, H)
     pg.letter(272, 0, "B"); pg.title(406, 0, "Population richness")
-    tx.panel_course(pg.ax(312, 18, 500, 166), m, "richness", "RpL19 populations")
+    tx.panel_course(pg.ax(312, 18, 456, 166), m, "richness", "RpL19 populations")
     pg.letter(4, 204, "C"); pg.title(142, 204, "Shannon diversity")
-    tx.panel_course(pg.ax(48, 222, 236, 350), m, "shannon", "Shannon diversity (H)")
+    tx.panel_course(pg.ax(48, 222, 192, 350), m, "shannon", "Shannon diversity (H)", legend=False)
     pg.letter(272, 204, "D"); pg.title(406, 204, "Rank abundance by stage")
     tx.panel_stage_rank(pg.ax(312, 222, 500, 350), cov, m)
     pg.save(C.OUT / "FIG1.pdf", {"fig1A_sampling": (0, 0, 262, 196)})

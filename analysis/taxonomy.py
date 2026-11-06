@@ -822,8 +822,8 @@ def run_core_tree_figure() -> None:
 # ----------------------------------------------------------------------------
 # Four lineages (DW S4-S7) were sequenced at P0 (first culture, 49 days after
 # inoculation from the lake), P3 and P12 (the end-points M_132-M_135); lineage 2
-# at P3 (M_62) and P6 (M_63); M_71 and M_77 at P0 (M_70, M_76) and P3. M_67 was
-# only sequenced at its end-point. The 11 earlier-passage samples were profiled
+# at P3 (M_62) and P6 (M_63); M_71 and M_77 at P0 (M_70, M_76) and P3. M_67
+# (RockPool lineage 4, P5; NAS sample README) was only sequenced at its end-point. The 11 earlier-passage samples were profiled
 # against the cluster references of the final RpL19 run with that run's settings
 # (pipeline/10_fig1_lineages), so passages, end-points and reservoir are counted in
 # one set of populations. The control (M_132 re-profiled from SRA) reproduces the
@@ -841,13 +841,16 @@ LINEAGES = {"M_132": [("M_79", 0), ("M_83", 3), ("M_132", 12)],
             "M_63": [("M_62", 3), ("M_63", 6)],
             "M_71": [("M_70", 0), ("M_71", 3)],
             "M_77": [("M_76", 0), ("M_77", 3)],
-            "M_67": [("M_67", None)]}
+            "M_67": [("M_67", 5)]}
 # lineages are told apart by marker, not colour: everything enrichment is green
 LINEAGE_MARKER = {"M_132": "o", "M_133": "s", "M_134": "^", "M_135": "D",
                   "M_63": "v", "M_71": "P", "M_77": "X", "M_67": "h"}
 ENRICH_DARK = "#2f7d5b"
-STAGE_X = {0: 1.2, 3: 2.2}      # intermediate passages; every end-point sits at X_END
-X_SOURCE, X_END = 0.0, 3.4
+X_SOURCE, X_P0, X_PER_PASSAGE = 0.0, 1.0, 0.27   # passages on a linear axis
+
+
+def passage_x(passage: float) -> float:
+    return X_P0 + X_PER_PASSAGE * passage
 
 
 def lineage_coverage() -> pd.DataFrame:
@@ -874,47 +877,54 @@ def sample_metrics(cov: pd.DataFrame) -> pd.DataFrame:
     return m
 
 
-def panel_course(ax, m, col, ylabel, label_ends=True):
-    """Source box | lineages through their earlier sequenced passages | end-point box. Each
-    sample is drawn once: a lineage's line ends at its own point in the end-point box,
-    whatever passage the end-point was sampled at (P3 to P12). p, end-point vs source
-    Mann-Whitney."""
+def panel_course(ax, m, col, ylabel, legend=True):
+    """Source box | every enrichment sample at its own passage on a linear axis (P0 to
+    P12), joined by lineage; end-points filled dark, earlier passages pale. p, end-points
+    vs source, two-sided Mann-Whitney."""
     src, end = m.loc[C.SOURCE, col].values, m.loc[C.ENRICHMENT, col].values
-    for x, v, g in ((X_SOURCE, src, "Source"), (X_END, end, "Enrichment")):
-        bp = ax.boxplot([v], positions=[x], widths=0.62, patch_artist=True, showfliers=False,
-                        medianprops=dict(color="black", lw=1.0),
-                        whiskerprops=dict(lw=0.7), capprops=dict(lw=0.7))
-        bp["boxes"][0].set(facecolor=C.GROUP_COLOR[g], alpha=0.28, edgecolor=C.GROUP_COLOR[g])
+    bp = ax.boxplot([src], positions=[X_SOURCE], widths=0.5, patch_artist=True,
+                    showfliers=False, medianprops=dict(color="black", lw=1.0),
+                    whiskerprops=dict(lw=0.7), capprops=dict(lw=0.7))
+    bp["boxes"][0].set(facecolor=C.GROUP_COLOR["Source"], alpha=0.28,
+                       edgecolor=C.GROUP_COLOR["Source"])
     rng = np.random.default_rng(0)
-    ax.scatter(X_SOURCE + rng.uniform(-0.15, 0.15, len(src)), src, s=12,
+    ax.scatter(X_SOURCE + rng.uniform(-0.12, 0.12, len(src)), src, s=12,
                color=C.GROUP_COLOR["Source"], edgecolor="white", lw=0.4, zorder=3)
-    jit = dict(zip(C.ENRICHMENT, np.linspace(-0.2, 0.2, len(C.ENRICHMENT))))
-    ends = []
+    # small fixed offset per lineage so samples at the same passage do not overlap
+    jit = dict(zip(LINEAGES, np.linspace(-0.07, 0.07, len(LINEAGES))))
+    handles = []
     for lin, points in LINEAGES.items():
-        xs = [X_END + jit[s] if s in C.ENRICHMENT else STAGE_X[p] for s, p in points]
+        xs = [passage_x(p) + jit[lin] for _, p in points]
         ys = [m.loc[s, col] for s, _ in points]
         if len(xs) > 1:
             ax.plot(xs, ys, color=ENRICH_DARK, lw=0.8, alpha=0.75, zorder=2)
-        ax.scatter(xs, ys, s=13, marker=LINEAGE_MARKER[lin], color=C.GROUP_COLOR["Enrichment"],
-                   edgecolor=ENRICH_DARK, lw=0.5, zorder=3)
-        ends.append((xs[-1], ys[-1], lin))
-    ax.axvspan(STAGE_X[0] - 0.45, STAGE_X[3] + 0.45, color="#f2f5f3", zorder=0, lw=0)
+        ax.scatter(xs[:-1], ys[:-1], s=13, marker=LINEAGE_MARKER[lin],
+                   color=C.GROUP_COLOR["Enrichment"], alpha=0.55, edgecolor=ENRICH_DARK,
+                   lw=0.5, zorder=3)
+        ax.scatter(xs[-1:], ys[-1:], s=17, marker=LINEAGE_MARKER[lin], color=ENRICH_DARK,
+                   edgecolor="white", lw=0.4, zorder=4)
+        handles.append(plt.Line2D([], [], ls="", marker=LINEAGE_MARKER[lin], ms=3.6,
+                                  color=ENRICH_DARK, mec="white", mew=0.3,
+                                  label=f"{lin} (P{points[-1][1]})"))
     p = mannwhitneyu(src, end, alternative="two-sided").pvalue
+    ax.text(0.99, 0.99, f"End-points vs source\n$p$ = {p:.1e}", transform=ax.transAxes,
+            ha="right", va="top", fontsize=5.8, color="#444444", linespacing=1.15)
     lo, hi = ax.get_ylim()
-    y = max(src.max(), end.max(), m.loc[m.passage.notna(), col].max()) + 0.10 * (hi - lo)
-    ax.plot([X_SOURCE, X_SOURCE, X_END, X_END], [y - 0.03 * (hi - lo), y, y, y - 0.03 * (hi - lo)],
-            lw=0.6, color="#444444")
-    ax.text((X_SOURCE + X_END) / 2, y + 0.015 * (hi - lo), f"$p$ = {p:.1e}", ha="center",
-            va="bottom", fontsize=6.3)
-    ax.set_ylim(lo, y + 0.12 * (hi - lo))
-    if label_ends:
-        from figures import label_column
-        label_column(ax, ends, X_END + 0.5, "left", fontsize=5.2, min_gap=6.0)
-    ax.set_xticks([X_SOURCE, *STAGE_X.values(), X_END], ["Source", "P0", "P3", "End-\npoint"])
-    ax.set_xlim(X_SOURCE - 0.5, X_END + 1.25)
-    ax.spines["bottom"].set_bounds(X_SOURCE - 0.5, X_END + 0.5)
+    ax.set_ylim(lo, hi + 0.08 * (hi - lo))
+    ticks = [0, 3, 6, 12]
+    ax.set_xticks([X_SOURCE, *[passage_x(t) for t in ticks]],
+                  ["Source", *[f"P{t}" for t in ticks]])
+    ax.set_xticks([passage_x(t) for t in range(13) if t not in ticks], minor=True)
+    ax.tick_params(axis="x", which="minor", length=1.5)
+    ax.axvspan(passage_x(0) - 0.2, passage_x(12) + 0.2, color="#f2f5f3", zorder=0, lw=0)
+    ax.set_xlim(X_SOURCE - 0.45, passage_x(12) + 0.3)
+    ax.set_xlabel("Enrichment passage", fontsize=6.3, labelpad=1.5)
     ax.set_ylabel(ylabel)
     ax.spines[["top", "right"]].set_visible(False)
+    if legend:
+        ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=5.4,
+                  title="End-point", title_fontsize=5.6, handletextpad=0.2, labelspacing=0.35,
+                  borderaxespad=0, frameon=False)
     return p
 
 

@@ -943,15 +943,16 @@ def media_pairwise_dissimilarity():
     from figures import f4_convergence, rps16_matrix, small_style
     small_style()
     _, mcov, mcnt, _ = med.contrasts("rps16")
-    fig, ax = plt.subplots(figsize=(7.2, 2.6))
-    conv, stats = f4_convergence(ax, rps16_matrix(), mcov, mcnt)
-    fig.subplots_adjust(left=0.09, right=0.99, top=0.80, bottom=0.17)
+    fig, ax = plt.subplots(figsize=(7.2, 3.8))
+    conv, stats, tests = f4_convergence(ax, rps16_matrix(), mcov, mcnt)
+    fig.subplots_adjust(left=0.09, right=0.99, top=0.65, bottom=0.12)
     C.polish(fig)
     fig.savefig(C.OUT / "si" / "S_media_pairwise.pdf")
     fig.savefig(C.OUT / "si" / "S_media_pairwise.png", dpi=220)
     plt.close(fig)
     conv.to_csv(C.OUT / "si" / "S_media_pairwise.csv")
-    return conv, stats
+    tests.to_csv(C.OUT / "si" / "S_media_pairwise_tests.csv", index=False)
+    return conv, stats, tests
 
 
 # ============================================================================
@@ -1150,7 +1151,171 @@ def main() -> None:
     print(morphotypes().round(3).to_string())
     print(media_category_partition_figure().round(3).to_string())
     print(*media_pairwise_dissimilarity(), sep='\n')
+    print(dispersion_by_rank().to_string())
 
 
 if __name__ == "__main__":
     main()
+
+
+# ============================================================================
+# Within-group spread as a function of taxonomic rank (SI)
+# ----------------------------------------------------------------------------
+#     outputs/si/S_dispersion_by_rank.{pdf,png,csv}
+# Answers the question the rank PCoAs of Figure 2C cannot: in those panels PCo1 is
+# dominated by the reservoir-enrichment separation, and each panel is scaled to hold
+# both clouds plus the gap between them, so the reservoir samples look equally tight at
+# every rank. On the distances themselves both groups spread out as the rank gets finer.
+# ============================================================================
+def dispersion_by_rank():
+    import matplotlib.pyplot as plt
+    from scipy.spatial.distance import pdist
+    import taxonomy as tx
+    from figures import small_style
+    small_style()
+    levels = ["phylum", "class", "order", "family", "genus", "species", "population"]
+    lt = tx.level_tables()
+    groups = {"Source": C.SOURCE, "Enrichment": C.ENRICHMENT}
+    rows, pairs = [], []
+    for lev in levels:
+        m = lt[lev]
+        r = C.bray_pcoa(m, groups)
+        rec = dict(level=lev, R2=r["R2"], permdisp_p=r["disp_p"])
+        for g, mem in groups.items():
+            ss = [s for s in mem if s in m.columns]
+            d = pdist(m[ss].T.values.astype(float), "braycurtis")
+            rec[f"within_{g}"] = float(np.mean(d))
+            rec[f"dispersion_{g}"] = float(r["centroid_dist"][g])
+            pairs += [dict(level=lev, group=g, d=float(v)) for v in d]
+        rows.append(rec)
+    t = pd.DataFrame(rows).set_index("level")
+    pr = pd.DataFrame(pairs)
+    rng = np.random.default_rng(0)
+    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.7))
+    x = np.arange(len(levels))
+    for ax, key, ttl in ((axes[0], "within", "Dissimilarity between two samples of the same group"),
+                         (axes[1], "dispersion", "Distance to the group centroid (PERMDISP)")):
+        for g in groups:
+            col = C.GROUP_COLOR[g]
+            if key == "within":
+                for i, lev in enumerate(levels):
+                    v = pr[(pr.level == lev) & (pr.group == g)].d.values
+                    off = -0.13 if g == "Source" else 0.13
+                    ax.scatter(i + off + rng.uniform(-0.05, 0.05, len(v)), v, s=4, color=col,
+                               alpha=0.35, lw=0, zorder=2)
+            ax.plot(x, t[f"{key}_{g}"].values, "-o", ms=4, lw=1.4, color=col, label=g, zorder=3,
+                    markeredgecolor="white", markeredgewidth=0.5)
+        ax.set_xticks(x, [l.capitalize() for l in levels], fontsize=5.8, rotation=30, ha="right")
+        ax.set_xlabel("Taxonomic rank of the analysis", fontsize=6.5)
+        ax.set_title(ttl, fontsize=6.8, fontweight="bold", pad=4)
+        ax.set_ylim(0, 1.0)
+        ax.spines[["top", "right"]].set_visible(False)
+    axes[0].set_ylabel("Bray–Curtis dissimilarity", fontsize=6.5)
+    for i, lev in enumerate(levels):            # PERMDISP: do the two groups differ in spread
+        q = t.loc[lev, "permdisp_p"]
+        axes[1].text(i, 0.95, C.stars(q) if q < 0.05 else "", ha="center", fontsize=7,
+                     fontweight="bold", color="#222222")
+    axes[0].legend(fontsize=6, frameon=False, loc="upper left")
+    fold = {g: t[f"within_{g}"].iloc[-1] / t[f"within_{g}"].iloc[0] for g in groups}
+    axes[0].text(0.98, 0.04, "phylum → population:  "
+                 + ",  ".join(f"{g} ×{v:.1f}" for g, v in fold.items()),
+                 transform=axes[0].transAxes, ha="right", fontsize=5.6, color="#444444")
+    fig.subplots_adjust(left=0.08, right=0.99, top=0.86, bottom=0.17, wspace=0.18)
+    C.polish(fig)
+    (C.OUT / "si").mkdir(exist_ok=True)
+    fig.savefig(C.OUT / "si" / "S_dispersion_by_rank.pdf")
+    fig.savefig(C.OUT / "si" / "S_dispersion_by_rank.png", dpi=220)
+    plt.close(fig)
+    t.round(4).to_csv(C.OUT / "si" / "S_dispersion_by_rank.csv")
+    return t.round(3)
+
+
+# ============================================================================
+# Vitamin prototrophy against nitrogen fixation across the media (SI)
+# ----------------------------------------------------------------------------
+#     outputs/si/S_vitamin_prototrophy.{pdf,png,csv}
+# Withdrawing nitrate recruits a diazotroph; withdrawing vitamins does not select for
+# vitamin prototrophy, because the dominant cyanobacteria encode the pathways whatever
+# the medium. The contrast is the point of the figure.
+# ============================================================================
+VITAMIN_SETS = {"Biotin": ["M00123", "M00950", "M00577", "M00573"],
+                "Cobalamin": ["M00122", "M00924", "M00925"],
+                "Thiamine": ["M00127", "M00895", "M00896"],
+                "Pantothenate": ["M00119", "M00913"],
+                "Pyridoxal 5'-P": ["M00124", "M00916"],
+                "Riboflavin": ["M00125", "M00911"],
+                "Folate": ["M00126", "M00840", "M00841"]}
+
+
+def vitamin_prototrophy(encoding: float = 0.75):
+    """Coverage-weighted fraction of each P10 culture able to synthesise each vitamin,
+    against the same quantity for nitrogen fixation. Mann-Whitney on the cultures
+    (V, n=5, against NV, n=4, which differ only in the vitamin supplement), Benjamini-
+    Hochberg across the seven vitamins; nitrogen fixation compares nitrate-replete
+    (V + NV, n=9) with nitrate-free (NVNN, n=4)."""
+    import matplotlib.pyplot as plt
+    import media as med
+    from scipy.stats import mannwhitneyu
+    from statsmodels.stats.multitest import multipletests
+    from figures import MEDIA, small_style
+    small_style()
+    cov, _, _, _ = med.shared_reference()
+    mods = pd.read_csv(C.DATA / "media_mag_modules.csv").pivot_table(
+        index="module", columns="bin", values="pathwise_module_completeness")
+    enr = pd.read_csv(C.DATA / "mag_module_pathwise_completeness.tsv", sep="\t", index_col=0)
+    comp = pd.concat([mods, enr], axis=1).reindex(columns=cov.index)
+    p10 = [c for c in cov.columns if "_P10_" in c and c != "NV_P10_R3"]
+    rel = cov[p10] / cov[p10].sum()
+
+    def frac(ms):
+        ms = [m for m in ms if m in comp.index]
+        can = (comp.loc[ms].max() >= encoding).reindex(cov.index).fillna(False)
+        return rel.loc[can[can].index].sum()
+
+    traits = dict(VITAMIN_SETS); traits["Nitrogen\nfixation"] = ["M00175"]
+    F = pd.DataFrame({k: frac(v) for k, v in traits.items()})
+    by = lambda m: [s for s in p10 if s.split("_")[0] == m]
+    rows = []
+    for k in VITAMIN_SETS:
+        rows.append(dict(trait=k, V=F.loc[by("V"), k].mean(), NV=F.loc[by("NV"), k].mean(),
+                         NVNN=F.loc[by("NVNN"), k].mean(), p=mannwhitneyu(F.loc[by("V"), k], F.loc[by("NV"), k])[1]))
+    t = pd.DataFrame(rows).set_index("trait")
+    t["q"] = multipletests(t.p, method="fdr_bh")[1]
+    nf = "Nitrogen\nfixation"
+    p_n = mannwhitneyu(F.loc[by("V") + by("NV"), nf], F.loc[by("NVNN"), nf])[1]
+    t.loc["Nitrogen fixation"] = [F.loc[by("V"), nf].mean(), F.loc[by("NV"), nf].mean(),
+                                  F.loc[by("NVNN"), nf].mean(), p_n, np.nan]
+
+    keys = list(VITAMIN_SETS) + [nf]
+    fig, ax = plt.subplots(figsize=(7.2, 2.9))
+    rng = np.random.default_rng(1)
+    for i, k in enumerate(keys):
+        for j, m in enumerate(("V", "NV", "NVNN")):
+            v = F.loc[by(m), k].values
+            x = i + (j - 1) * 0.26
+            ax.scatter(x + rng.uniform(-0.05, 0.05, len(v)), v, s=11, color=MEDIA[m], lw=0,
+                       alpha=0.9, zorder=3)
+            ax.plot([x - 0.1, x + 0.1], [np.median(v)] * 2, lw=1.6, color=MEDIA[m], zorder=4,
+                    solid_capstyle="butt")
+    ax.axvline(len(VITAMIN_SETS) - 0.5, color="#bbbbbb", lw=0.8, ls=(0, (3, 3)))
+    for i, k in enumerate(VITAMIN_SETS):            # q: V against NV, the vitamin contrast
+        ax.text(i, 1.04, C.stars(t.loc[k, "q"]), ha="center", fontsize=5.6, color="#888888")
+    ax.text(len(VITAMIN_SETS), 1.04, C.stars(p_n), ha="center", fontsize=7.6,
+            fontweight="bold", color="#222222")
+    ax.text(len(VITAMIN_SETS) / 2 - 0.5, 1.13, "vitamins withdrawn (V vs NV)", ha="center",
+            fontsize=6, color="#666666")
+    ax.text(len(VITAMIN_SETS), 1.13, "nitrate withdrawn", ha="center", fontsize=6, color="#222222")
+    ax.set_xticks(range(len(keys)), keys, fontsize=6)
+    ax.set_ylim(0, 1.0); ax.set_xlim(-0.6, len(keys) - 0.4)
+    ax.set_ylabel("Fraction of community coverage\nable to synthesise", fontsize=6.5)
+    ax.spines[["top", "right"]].set_visible(False)
+    hs = [plt.Line2D([], [], ls="", marker="o", ms=4, color=MEDIA[m], label=m) for m in ("V", "NV", "NVNN")]
+    ax.legend(handles=hs, fontsize=6, frameon=False, ncol=3, loc="upper left")
+    fig.subplots_adjust(left=0.11, right=0.99, top=0.84, bottom=0.14)
+    C.polish(fig)
+    fig.savefig(C.OUT / "si" / "S_vitamin_prototrophy.pdf")
+    fig.savefig(C.OUT / "si" / "S_vitamin_prototrophy.png", dpi=220)
+    plt.close(fig)
+    out = t.round(4); out.to_csv(C.OUT / "si" / "S_vitamin_prototrophy.csv")
+    F.round(4).to_csv(C.OUT / "si" / "S_vitamin_prototrophy_per_sample.csv")
+    return out

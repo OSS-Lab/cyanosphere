@@ -551,3 +551,53 @@ def place_on_tree(out: pd.DataFrame, tree_path: Path) -> pd.DataFrame:
         out.loc[c, ["t_phylum", "t_class", "t_order", "t_family"]] = out.loc[best, ["t_phylum", "t_class", "t_order", "t_family"]].values
         out.loc[c, ["placed", "patristic"]] = [True, dist[best]]
     return out
+
+
+def pairwise_group_test(D, groups: dict, n_perm: int = 9999, seed: int = 0) -> pd.DataFrame:
+    """
+    Compare the *within-group* and *between-group* pairwise dissimilarities of a distance
+    matrix, by permuting the group label of each sample.
+
+    The values being compared are pairs of samples, so they are not independent: every
+    sample appears in many pairs, and a rank-sum or t-test on them is anticonservative.
+    Permuting the labels at the level of the sample, and rebuilding the pair sets each
+    time, keeps that dependence intact under the null.
+
+    `D` is a square DataFrame of dissimilarities; `groups` maps a group name to its
+    samples. Returns one row per comparison of two kinds (each group name, plus
+    "between"), with the observed difference of medians and a two-sided p, Benjamini-
+    Hochberg adjusted across the comparisons.
+    """
+    import itertools
+    from statsmodels.stats.multitest import multipletests
+    rng = np.random.default_rng(seed)
+    cols = [s for g in groups.values() for s in g if s in D.index]
+    lab0 = np.array([k for k, g in groups.items() for s in g if s in D.index])
+    iu = np.triu_indices(len(cols), k=1)
+    d = D.loc[cols, cols].values[iu]                       # the pair values, fixed
+
+    def kinds(lab):
+        a, b = lab[iu[0]], lab[iu[1]]
+        return np.where(a == b, a, "between")
+
+    k0 = kinds(lab0)
+    names = list(groups) + ["between"]
+    med = {k: np.median(d[k0 == k]) for k in names if (k0 == k).any()}
+    pairs = [(a, b) for a, b in itertools.combinations(names, 2) if a in med and b in med]
+    obs = {p: med[p[0]] - med[p[1]] for p in pairs}
+    count = {p: 0 for p in pairs}
+    for _ in range(n_perm):
+        kp = kinds(rng.permutation(lab0))
+        m = {k: np.median(d[kp == k]) for k in names if (kp == k).any()}
+        for p in pairs:
+            if p[0] in m and p[1] in m and abs(m[p[0]] - m[p[1]]) >= abs(obs[p]) - 1e-12:
+                count[p] += 1
+    out = pd.DataFrame([dict(a=a, b=b, median_a=med[a], median_b=med[b], diff=obs[(a, b)],
+                             p=(count[(a, b)] + 1) / (n_perm + 1)) for a, b in pairs])
+    out["q"] = multipletests(out.p, method="fdr_bh")[1]
+    return out
+
+
+def stars(q: float) -> str:
+    """Significance marker for a figure bracket."""
+    return "***" if q < 0.001 else "**" if q < 0.01 else "*" if q < 0.05 else "n.s."
