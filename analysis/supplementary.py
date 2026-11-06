@@ -1189,7 +1189,6 @@ def dispersion_by_rank():
             pairs += [dict(level=lev, group=g, d=float(v)) for v in d]
         rows.append(rec)
     t = pd.DataFrame(rows).set_index("level")
-    pr = pd.DataFrame(pairs)
     rng = np.random.default_rng(0)
     fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.7))
     x = np.arange(len(levels))
@@ -1425,7 +1424,7 @@ def rank_divergence_figure(levels=("phylum", "class", "order", "population")):
     ALL = ["phylum", "class", "order", "family", "genus", "species", "population"]
     lt = tx.level_tables()
     groups = {"Source": C.SOURCE, "Enrichment": C.ENRICHMENT}
-    sc, rows, pairs = {}, [], []
+    sc, rows, sampdist = {}, [], {}
     for lev in ALL:
         m = lt[lev]
         r = C.bray_pcoa(m, groups)
@@ -1435,7 +1434,7 @@ def rank_divergence_figure(levels=("phylum", "class", "order", "population")):
             d = squareform(pdist(m[ss].T.values.astype(float), "braycurtis"))
             rec[f"within_{g}"] = float(np.mean(squareform(d)))
             rec[f"dispersion_{g}"] = float(r["centroid_dist"][g])
-            pairs += [dict(level=lev, group=g, d=float(v)) for v in squareform(d)]
+            sampdist[(g, lev)] = r["sample_dist"].reindex(ss).values
             if lev in levels:
                 o = sk_pcoa(DistanceMatrix(d, ids=ss), number_of_dimensions=2)
                 sc[(g, lev)] = (pd.DataFrame(o.samples.values[:, :2], index=ss, columns=["x", "y"]),
@@ -1443,7 +1442,6 @@ def rank_divergence_figure(levels=("phylum", "class", "order", "population")):
                                 float(np.mean(squareform(d))))
         rows.append(rec)
     t = pd.DataFrame(rows).set_index("level")
-    pr = pd.DataFrame(pairs)
     lim = {g: 1.12 * max(np.abs(sc[(g, l)][0].values).max() for l in levels) for g in groups}
 
     fig = plt.figure(figsize=(7.2, 6.6))
@@ -1473,51 +1471,42 @@ def rank_divergence_figure(levels=("phylum", "class", "order", "population")):
                 ax.annotate(f"{g}\naxes ±{lim[g]:.2f}", xy=(-0.46, 0.5), xycoords="axes fraction",
                             ha="center", va="center", rotation=90, fontsize=7,
                             fontweight="bold", color=C.GROUP_COLOR[g])
-    half = len(levels) // 2
-    axL = fig.add_subplot(gs[2, :half]); axR = fig.add_subplot(gs[2, half:])
+    # One bottom panel only, and it shows exactly what its test tests: each sample's
+    # distance to its group centroid, which is the quantity PERMDISP compares. A panel of
+    # pairwise dissimilarities was dropped: Bray-Curtis cannot fall when a rank is split,
+    # so the rise across ranks is forced (0 of 168 rank-to-rank changes decreased) and
+    # testing it would test an identity. The informative comparison is between the groups
+    # at a given rank.
+    axB = fig.add_subplot(gs[2, 1:3])
     x = np.arange(len(ALL)); rng = np.random.default_rng(0)
-    for ax, key in ((axL, "within"), (axR, "dispersion")):
-        for g in groups:
-            col = C.GROUP_COLOR[g]
-            if key == "within":
-                for k, lev in enumerate(ALL):
-                    v = pr[(pr.level == lev) & (pr.group == g)].d.values
-                    off = -0.13 if g == "Source" else 0.13
-                    ax.scatter(k + off + rng.uniform(-0.05, 0.05, len(v)), v, s=3.5, color=col,
-                               alpha=0.3, lw=0, zorder=2)
-            ax.plot(x, t[f"{key}_{g}"].values, "-o", ms=3.5, lw=1.3, color=col, label=g, zorder=3,
-                    markeredgecolor="white", markeredgewidth=0.5)
-        ax.set_xticks(x, [l.capitalize() for l in ALL], fontsize=5.6, rotation=30, ha="right")
-        ax.set_xlabel("Taxonomic rank of the analysis", fontsize=6.3)
-        ax.set_ylim(0, 1.0)
-        ax.spines[["top", "right"]].set_visible(False)
-    axL.set_ylabel("Bray–Curtis dissimilarity between\ntwo samples of the same group", fontsize=6.3)
-    axR.set_ylabel("Mean distance of a sample to its group\ncentroid, in Bray–Curtis PCoA space", fontsize=6.3)
+    for g in groups:
+        col = C.GROUP_COLOR[g]
+        for k, lev in enumerate(ALL):
+            v = sampdist[(g, lev)]
+            off = -0.15 if g == "Source" else 0.15
+            axB.scatter(k + off + rng.uniform(-0.055, 0.055, len(v)), v, s=5, color=col,
+                        alpha=0.45, lw=0, zorder=2)
+        axB.plot(x, t[f"dispersion_{g}"].values, "-o", ms=3.5, lw=1.3, color=col, label=g,
+                 zorder=3, markeredgecolor="white", markeredgewidth=0.5)
+    axB.set_xticks(x, [l.capitalize() for l in ALL], fontsize=5.6, rotation=30, ha="right")
+    axB.set_xlabel("Taxonomic rank of the analysis", fontsize=6.3)
+    axB.set_ylabel("Distance of a sample to its group\ncentroid, in Bray\u2013Curtis PCoA space",
+                   fontsize=6.3)
+    axB.set_ylim(0, 1.0)
+    axB.spines[["top", "right"]].set_visible(False)
     for k, lev in enumerate(ALL):
         q = t.loc[lev, "permdisp_p"]
-        axR.text(k, 0.955, C.stars(q) if q < 0.05 else "n.s.", ha="center",
+        axB.text(k, 0.955, C.stars(q) if q < 0.05 else "n.s.", ha="center",
                  fontsize=6.6 if q < 0.05 else 5.0, fontweight="bold" if q < 0.05 else "normal",
                  color="#222222" if q < 0.05 else "#999999")
-    axR.text(0.5, 1.035, "PERMDISP: is one group more variable than the other?", fontsize=5.6,
-             transform=axR.transAxes, ha="center", va="bottom", color="#666666")
-    axL.legend(fontsize=6, frameon=False, loc="upper left", bbox_to_anchor=(0.0, 0.98))
-    # Panel a holds no between-group information: say so, because the separate ordinations
-    # can otherwise be misread as the two groups failing to separate.
+    axB.text(0.5, 1.035, "PERMDISP: is one group more variable than the other?", fontsize=5.6,
+             transform=axB.transAxes, ha="center", va="bottom", color="#666666")
+    axB.legend(fontsize=6, frameon=False, loc="upper left", bbox_to_anchor=(0.0, 0.95))
     fig.text(0.5, 0.955, "a shows the spread WITHIN each group, from separate ordinations; "
              "it carries no information about the separation BETWEEN groups",
              ha="center", fontsize=6, style="italic", color="#555555")
-    for k, lev in enumerate(ALL):      # separation stays significant at every rank
-        axL.text(k, 1.04, f"{t.loc[lev, 'permanova_R2']:.2f}", ha="center", fontsize=5.2,
-                 color="#555555", transform=axL.get_xaxis_transform())
-    axL.text(0.0, 1.115, "for context, PERMANOVA $R^2$ for the separation of the two groups "
-             "(all $p<0.001$):", transform=axL.transAxes, ha="left", va="bottom",
-             fontsize=5.4, color="#555555")
-    fold = {g: t[f"within_{g}"].iloc[-1] / t[f"within_{g}"].iloc[0] for g in groups}
-    axL.text(0.98, 0.04, "phylum → population:  "
-             + ",  ".join(f"{g} ×{v:.1f}" for g, v in fold.items()),
-             transform=axL.transAxes, ha="right", fontsize=5.4, color="#444444")
-    for lab, ax in (("a", fig.axes[0]), ("b", axL), ("c", axR)):
-        ax.text(-0.30 if lab == "a" else -0.20, 1.12, lab, transform=ax.transAxes,
+    for lab, ax in (("a", fig.axes[0]), ("b", axB)):
+        ax.text(-0.30 if lab == "a" else -0.22, 1.12, lab, transform=ax.transAxes,
                 fontsize=9, fontweight="bold", va="top")
     C.polish(fig)
     fig.savefig(C.OUT / "si" / "S_rank_divergence.pdf")
