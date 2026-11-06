@@ -1210,17 +1210,25 @@ def dispersion_by_rank():
         ax.set_title(ttl, fontsize=6.8, fontweight="bold", pad=4)
         ax.set_ylim(0, 1.0)
         ax.spines[["top", "right"]].set_visible(False)
-    axes[0].set_ylabel("Bray–Curtis dissimilarity", fontsize=6.5)
-    for i, lev in enumerate(levels):            # PERMDISP: do the two groups differ in spread
+    axes[1].tick_params(labelleft=True)
+    axes[0].set_ylabel("Bray–Curtis dissimilarity between\ntwo samples of the same group", fontsize=6.5)
+    axes[1].set_ylabel("Mean distance of a sample to its group\ncentroid, in Bray–Curtis PCoA space", fontsize=6.5)
+    # PERMDISP at each rank: do the two groups differ in spread *from each other*, at that
+    # rank. These are not comparisons between one rank and the next.
+    for i, lev in enumerate(levels):
         q = t.loc[lev, "permdisp_p"]
-        axes[1].text(i, 0.95, C.stars(q) if q < 0.05 else "", ha="center", fontsize=7,
-                     fontweight="bold", color="#222222")
+        axes[1].text(i, 0.90, C.stars(q) if q < 0.05 else "n.s.", ha="center",
+                     fontsize=7 if q < 0.05 else 5.2,
+                     fontweight="bold" if q < 0.05 else "normal",
+                     color="#222222" if q < 0.05 else "#999999")
+    axes[1].text(0.5, 0.985, "PERMDISP at each rank: Source against Enrichment",
+                 transform=axes[1].transAxes, ha="center", va="top", fontsize=5.8, color="#666666")
     axes[0].legend(fontsize=6, frameon=False, loc="upper left")
     fold = {g: t[f"within_{g}"].iloc[-1] / t[f"within_{g}"].iloc[0] for g in groups}
     axes[0].text(0.98, 0.04, "phylum → population:  "
                  + ",  ".join(f"{g} ×{v:.1f}" for g, v in fold.items()),
                  transform=axes[0].transAxes, ha="right", fontsize=5.6, color="#444444")
-    fig.subplots_adjust(left=0.08, right=0.99, top=0.86, bottom=0.17, wspace=0.18)
+    fig.subplots_adjust(left=0.085, right=0.99, top=0.86, bottom=0.17, wspace=0.30)
     C.polish(fig)
     (C.OUT / "si").mkdir(exist_ok=True)
     fig.savefig(C.OUT / "si" / "S_dispersion_by_rank.pdf")
@@ -1328,3 +1336,181 @@ def vitamin_prototrophy(encoding: float = 0.75):
     out = t.round(4); out.to_csv(C.OUT / "si" / "S_vitamin_prototrophy.csv")
     F.round(4).to_csv(C.OUT / "si" / "S_vitamin_prototrophy_per_sample.csv")
     return out
+
+
+# ============================================================================
+# Within-group ordinations by rank (SI)
+# ----------------------------------------------------------------------------
+#     outputs/si/S_withingroup_pcoa_by_rank.{pdf,png,csv}
+# One row per group, ordinated on its own samples only, so that neither the
+# reservoir-enrichment separation nor the other group's spread sets the scale. Each
+# row keeps the same axis limits across ranks, so the growth of a cloud from left to
+# right is real; the two rows are on different scales, given on each row.
+# ============================================================================
+def withingroup_pcoa_by_rank(levels=("phylum", "class", "order", "population")):
+    """Each group ordinated on its own samples only, so that neither the reservoir-
+    enrichment separation nor the other group's spread sets the scale. Axes are in the
+    units of the ordination and are held at the same limits across the ranks of a row, so
+    that the growth of a cloud from left to right is real; the two rows are on different
+    scales, stated on each row."""
+    import matplotlib.pyplot as plt
+    from scipy.spatial.distance import pdist, squareform
+    from skbio.stats.ordination import pcoa as sk_pcoa
+    from skbio.stats.distance import DistanceMatrix
+    import taxonomy as tx
+    from figures import small_style, ellipse, CI95, F2_MARKER, score_ticks
+    small_style()
+    lt = tx.level_tables()
+    groups = {"Source": C.SOURCE, "Enrichment": C.ENRICHMENT}
+    sc, rows = {}, []
+    for g, mem in groups.items():
+        for lev in levels:
+            m = lt[lev]
+            ss = [s_ for s_ in mem if s_ in m.columns]
+            d = squareform(pdist(m[ss].T.values.astype(float), "braycurtis"))
+            o = sk_pcoa(DistanceMatrix(d, ids=ss), number_of_dimensions=2)
+            sc[(g, lev)] = pd.DataFrame(o.samples.values[:, :2], index=ss, columns=["x", "y"])
+            rows.append(dict(group=g, level=lev, mean_within=float(np.mean(squareform(d))),
+                             pco1=float(100 * o.proportion_explained[0]),
+                             pco2=float(100 * o.proportion_explained[1])))
+    t = pd.DataFrame(rows)
+    lim = {g: 1.12 * max(np.abs(sc[(g, l)].values).max() for l in levels) for g in groups}
+    fig, axes = plt.subplots(len(groups), len(levels), figsize=(7.2, 4.6))
+    for i, (g, mem) in enumerate(groups.items()):
+        for j, lev in enumerate(levels):
+            ax, xy = axes[i, j], sc[(g, lev)]
+            r = t[(t.group == g) & (t.level == lev)].iloc[0]
+            ellipse(ax, xy.values, C.GROUP_COLOR[g], n_std=CI95)
+            for art in ax.patches:
+                art.set_clip_path(ax.patch); art.set_clip_on(True)
+            ax.scatter(xy.x, xy.y, s=15, marker=F2_MARKER[g], color=C.GROUP_COLOR[g],
+                       edgecolor="#333333" if g == "Enrichment" else "white", lw=0.4, zorder=3)
+            ax.axhline(0, color="#e2e2e2", lw=0.5, zorder=0)
+            ax.axvline(0, color="#e2e2e2", lw=0.5, zorder=0)
+            ax.set_xlim(-lim[g], lim[g]); ax.set_ylim(-lim[g], lim[g])
+            score_ticks(ax)
+            ax.set_xlabel(f"PCo1 ({r.pco1:.0f}%)", fontsize=5.8, labelpad=1)
+            ax.set_ylabel(f"PCo2 ({r.pco2:.0f}%)", fontsize=5.8, labelpad=1)
+            ax.spines[["top", "right"]].set_visible(False)
+            if i == 0:
+                ax.set_title(lev.capitalize(), fontsize=7.5, fontweight="bold", pad=10)
+            ax.text(0.5, 1.005, f"mean $d$ = {r.mean_within:.2f}", transform=ax.transAxes,
+                    ha="center", va="bottom", fontsize=5.8, color="#444444")
+    for i, g in enumerate(groups):
+        axes[i, 0].annotate(f"{g}\naxes \u00b1{lim[g]:.2f}", xy=(-0.42, 0.5),
+                            xycoords="axes fraction", ha="center", va="center", rotation=90,
+                            fontsize=7, fontweight="bold", color=C.GROUP_COLOR[g])
+    fig.subplots_adjust(left=0.1, right=0.99, top=0.90, bottom=0.09, wspace=0.42, hspace=0.45)
+    C.polish(fig)
+    fig.savefig(C.OUT / "si" / "S_withingroup_pcoa_by_rank.pdf")
+    fig.savefig(C.OUT / "si" / "S_withingroup_pcoa_by_rank.png", dpi=220)
+    plt.close(fig)
+    t.round(3).to_csv(C.OUT / "si" / "S_withingroup_pcoa_by_rank.csv", index=False)
+    return t.round(3)
+
+
+def rank_divergence_figure(levels=("phylum", "class", "order", "population")):
+    """One SI figure combining the two views of the same point: (A) each group ordinated
+    on its own samples, one scale per row held across ranks, and (B, C) the dissimilarities
+    themselves against rank. Replaces having dispersion_by_rank and
+    withingroup_pcoa_by_rank as two separate figures."""
+    import matplotlib.pyplot as plt
+    from matplotlib.gridspec import GridSpec
+    from scipy.spatial.distance import pdist, squareform
+    from skbio.stats.ordination import pcoa as sk_pcoa
+    from skbio.stats.distance import DistanceMatrix
+    import taxonomy as tx
+    from figures import small_style, ellipse, CI95, F2_MARKER, score_ticks
+    small_style()
+    ALL = ["phylum", "class", "order", "family", "genus", "species", "population"]
+    lt = tx.level_tables()
+    groups = {"Source": C.SOURCE, "Enrichment": C.ENRICHMENT}
+    sc, rows, pairs = {}, [], []
+    for lev in ALL:
+        m = lt[lev]
+        r = C.bray_pcoa(m, groups)
+        rec = dict(level=lev, permdisp_p=r["disp_p"])
+        for g, mem in groups.items():
+            ss = [s_ for s_ in mem if s_ in m.columns]
+            d = squareform(pdist(m[ss].T.values.astype(float), "braycurtis"))
+            rec[f"within_{g}"] = float(np.mean(squareform(d)))
+            rec[f"dispersion_{g}"] = float(r["centroid_dist"][g])
+            pairs += [dict(level=lev, group=g, d=float(v)) for v in squareform(d)]
+            if lev in levels:
+                o = sk_pcoa(DistanceMatrix(d, ids=ss), number_of_dimensions=2)
+                sc[(g, lev)] = (pd.DataFrame(o.samples.values[:, :2], index=ss, columns=["x", "y"]),
+                                100 * np.asarray(o.proportion_explained)[:2],
+                                float(np.mean(squareform(d))))
+        rows.append(rec)
+    t = pd.DataFrame(rows).set_index("level")
+    pr = pd.DataFrame(pairs)
+    lim = {g: 1.12 * max(np.abs(sc[(g, l)][0].values).max() for l in levels) for g in groups}
+
+    fig = plt.figure(figsize=(7.2, 6.6))
+    gs = GridSpec(3, len(levels), figure=fig, height_ratios=[1, 1, 1.15],
+                  left=0.105, right=0.99, top=0.93, bottom=0.085, wspace=0.42, hspace=0.62)
+    for i, g in enumerate(groups):
+        for j, lev in enumerate(levels):
+            ax = fig.add_subplot(gs[i, j])
+            xy, expl, md = sc[(g, lev)]
+            ellipse(ax, xy.values, C.GROUP_COLOR[g], n_std=CI95)
+            for art in ax.patches:
+                art.set_clip_path(ax.patch); art.set_clip_on(True)
+            ax.scatter(xy.x, xy.y, s=15, marker=F2_MARKER[g], color=C.GROUP_COLOR[g],
+                       edgecolor="#333333" if g == "Enrichment" else "white", lw=0.4, zorder=3)
+            ax.axhline(0, color="#e8e8e8", lw=0.5, zorder=0)
+            ax.axvline(0, color="#e8e8e8", lw=0.5, zorder=0)
+            ax.set_xlim(-lim[g], lim[g]); ax.set_ylim(-lim[g], lim[g])
+            score_ticks(ax)
+            ax.set_xlabel(f"PCo1 ({expl[0]:.0f}%)", fontsize=5.8, labelpad=1)
+            ax.set_ylabel(f"PCo2 ({expl[1]:.0f}%)", fontsize=5.8, labelpad=1)
+            ax.spines[["top", "right"]].set_visible(False)
+            ax.text(0.5, 1.01, f"mean $d$ = {md:.2f}", transform=ax.transAxes, ha="center",
+                    va="bottom", fontsize=5.8, color="#444444")
+            if i == 0:
+                ax.set_title(lev.capitalize(), fontsize=7.5, fontweight="bold", pad=11)
+            if j == 0:
+                ax.annotate(f"{g}\naxes ±{lim[g]:.2f}", xy=(-0.46, 0.5), xycoords="axes fraction",
+                            ha="center", va="center", rotation=90, fontsize=7,
+                            fontweight="bold", color=C.GROUP_COLOR[g])
+    half = len(levels) // 2
+    axL = fig.add_subplot(gs[2, :half]); axR = fig.add_subplot(gs[2, half:])
+    x = np.arange(len(ALL)); rng = np.random.default_rng(0)
+    for ax, key in ((axL, "within"), (axR, "dispersion")):
+        for g in groups:
+            col = C.GROUP_COLOR[g]
+            if key == "within":
+                for k, lev in enumerate(ALL):
+                    v = pr[(pr.level == lev) & (pr.group == g)].d.values
+                    off = -0.13 if g == "Source" else 0.13
+                    ax.scatter(k + off + rng.uniform(-0.05, 0.05, len(v)), v, s=3.5, color=col,
+                               alpha=0.3, lw=0, zorder=2)
+            ax.plot(x, t[f"{key}_{g}"].values, "-o", ms=3.5, lw=1.3, color=col, label=g, zorder=3,
+                    markeredgecolor="white", markeredgewidth=0.5)
+        ax.set_xticks(x, [l.capitalize() for l in ALL], fontsize=5.6, rotation=30, ha="right")
+        ax.set_xlabel("Taxonomic rank of the analysis", fontsize=6.3)
+        ax.set_ylim(0, 1.0)
+        ax.spines[["top", "right"]].set_visible(False)
+    axL.set_ylabel("Bray–Curtis dissimilarity between\ntwo samples of the same group", fontsize=6.3)
+    axR.set_ylabel("Mean distance of a sample to its group\ncentroid, in Bray–Curtis PCoA space", fontsize=6.3)
+    for k, lev in enumerate(ALL):
+        q = t.loc[lev, "permdisp_p"]
+        axR.text(k, 0.88, C.stars(q) if q < 0.05 else "n.s.", ha="center",
+                 fontsize=6.6 if q < 0.05 else 5.0, fontweight="bold" if q < 0.05 else "normal",
+                 color="#222222" if q < 0.05 else "#999999")
+    axR.text(0.5, 0.99, "PERMDISP at each rank: Source against Enrichment", fontsize=5.6,
+             transform=axR.transAxes, ha="center", va="top", color="#666666")
+    axL.legend(fontsize=6, frameon=False, loc="upper left")
+    fold = {g: t[f"within_{g}"].iloc[-1] / t[f"within_{g}"].iloc[0] for g in groups}
+    axL.text(0.98, 0.04, "phylum → population:  "
+             + ",  ".join(f"{g} ×{v:.1f}" for g, v in fold.items()),
+             transform=axL.transAxes, ha="right", fontsize=5.4, color="#444444")
+    for lab, ax in (("a", fig.axes[0]), ("b", axL), ("c", axR)):
+        ax.text(-0.30 if lab == "a" else -0.20, 1.12, lab, transform=ax.transAxes,
+                fontsize=9, fontweight="bold", va="top")
+    C.polish(fig)
+    fig.savefig(C.OUT / "si" / "S_rank_divergence.pdf")
+    fig.savefig(C.OUT / "si" / "S_rank_divergence.png", dpi=220)
+    plt.close(fig)
+    t.round(4).to_csv(C.OUT / "si" / "S_rank_divergence.csv")
+    return t.round(3)
