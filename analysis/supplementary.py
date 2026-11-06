@@ -1445,7 +1445,7 @@ def rank_divergence_figure(levels=("phylum", "class", "order", "population")):
     lim = {g: 1.12 * max(np.abs(sc[(g, l)][0].values).max() for l in levels) for g in groups}
 
     fig = plt.figure(figsize=(7.2, 6.6))
-    gs = GridSpec(3, len(levels), figure=fig, height_ratios=[1, 1, 1.24],
+    gs = GridSpec(3, len(levels), figure=fig, height_ratios=[1, 1, 0.95],
                   left=0.105, right=0.99, top=0.905, bottom=0.085, wspace=0.42, hspace=0.80)
     for i, g in enumerate(groups):
         for j, lev in enumerate(levels):
@@ -1477,7 +1477,7 @@ def rank_divergence_figure(levels=("phylum", "class", "order", "population")):
     # so the rise across ranks is forced (0 of 168 rank-to-rank changes decreased) and
     # testing it would test an identity. The informative comparison is between the groups
     # at a given rank.
-    axB = fig.add_subplot(gs[2, 1:3])
+    axB = fig.add_subplot(gs[2, :])
     x = np.arange(len(ALL)); rng = np.random.default_rng(0)
     for g in groups:
         col = C.GROUP_COLOR[g]
@@ -1501,7 +1501,7 @@ def rank_divergence_figure(levels=("phylum", "class", "order", "population")):
                  color="#222222" if q < 0.05 else "#999999")
     axB.text(0.5, 1.035, "PERMDISP: is one group more variable than the other?", fontsize=5.6,
              transform=axB.transAxes, ha="center", va="bottom", color="#666666")
-    axB.legend(fontsize=6, frameon=False, loc="upper left", bbox_to_anchor=(0.0, 0.95))
+    axB.legend(fontsize=6, frameon=False, loc="upper left", bbox_to_anchor=(0.0, 0.96), ncol=2)
     fig.text(0.5, 0.955, "a shows the spread WITHIN each group, from separate ordinations; "
              "it carries no information about the separation BETWEEN groups",
              ha="center", fontsize=6, style="italic", color="#555555")
