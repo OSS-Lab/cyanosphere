@@ -1238,6 +1238,8 @@ def dispersion_by_rank():
 # vitamin prototrophy, because the dominant cyanobacteria encode the pathways whatever
 # the medium. The contrast is the point of the figure.
 # ============================================================================
+LOW_REFERENCE = ("V_P10_R3", "NV_P10_R2", "NV_P10_R4")   # no cyanobacteria; see media.category_bias
+
 VITAMIN_SETS = {"Biotin": ["M00123", "M00950", "M00577", "M00573"],
                 "Cobalamin": ["M00122", "M00924", "M00925"],
                 "Thiamine": ["M00127", "M00895", "M00896"],
@@ -1291,12 +1293,16 @@ def vitamin_prototrophy(encoding: float = 0.75):
     rng = np.random.default_rng(1)
     for i, k in enumerate(keys):
         for j, m in enumerate(("V", "NV", "NVNN")):
-            v = F.loc[by(m), k].values
+            ss = by(m)
+            v = F.loc[ss, k].values
             x = i + (j - 1) * 0.26
-            ax.scatter(x + rng.uniform(-0.05, 0.05, len(v)), v, s=11, color=MEDIA[m], lw=0,
-                       alpha=0.9, zorder=3)
+            poor = np.array([t_ in LOW_REFERENCE for t_ in ss])   # cyanobacteria-free cultures
+            jit = rng.uniform(-0.05, 0.05, len(v))
+            ax.scatter(x + jit[~poor], v[~poor], s=11, color=MEDIA[m], lw=0, alpha=0.9, zorder=3)
+            ax.scatter(x + jit[poor], v[poor], s=13, facecolor="white", edgecolor=MEDIA[m],
+                       lw=0.8, zorder=3)
             ax.plot([x - 0.1, x + 0.1], [np.median(v)] * 2, lw=1.6, color=MEDIA[m], zorder=4,
-                    solid_capstyle="butt")
+                    solid_capstyle="butt")      # all cultures, as in the test
     ax.axvline(len(VITAMIN_SETS) - 0.5, color="#bbbbbb", lw=0.8, ls=(0, (3, 3)))
     for i, k in enumerate(VITAMIN_SETS):            # q: V against NV, the vitamin contrast
         ax.text(i, 1.04, C.stars(t.loc[k, "q"]), ha="center", fontsize=5.6, color="#888888")
@@ -1310,7 +1316,10 @@ def vitamin_prototrophy(encoding: float = 0.75):
     ax.set_ylabel("Fraction of community coverage\nable to synthesise", fontsize=6.5)
     ax.spines[["top", "right"]].set_visible(False)
     hs = [plt.Line2D([], [], ls="", marker="o", ms=4, color=MEDIA[m], label=m) for m in ("V", "NV", "NVNN")]
-    ax.legend(handles=hs, fontsize=6, frameon=False, ncol=3, loc="upper left")
+    hs.append(plt.Line2D([], [], ls="", marker="o", ms=4.5, markerfacecolor="white",
+                         markeredgecolor="#777777", label="no cyanobacteria (reference\nexplains <160x coverage)"))
+    ax.legend(handles=hs, fontsize=5.6, frameon=False, ncol=4, loc="upper left", handletextpad=0.2,
+              columnspacing=1.0)
     fig.subplots_adjust(left=0.11, right=0.99, top=0.84, bottom=0.14)
     C.polish(fig)
     fig.savefig(C.OUT / "si" / "S_vitamin_prototrophy.pdf")
