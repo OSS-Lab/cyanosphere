@@ -1498,7 +1498,8 @@ def rank_divergence_figure(levels=("phylum", "class", "order", "population")):
         axR.text(k, 0.88, C.stars(q) if q < 0.05 else "n.s.", ha="center",
                  fontsize=6.6 if q < 0.05 else 5.0, fontweight="bold" if q < 0.05 else "normal",
                  color="#222222" if q < 0.05 else "#999999")
-    axR.text(0.5, 0.99, "PERMDISP at each rank: Source against Enrichment", fontsize=5.6,
+    axR.text(0.5, 1.00, "PERMDISP: is one group more variable than the other?\n"
+             "(a test of spread, not of separation)", fontsize=5.4,
              transform=axR.transAxes, ha="center", va="top", color="#666666")
     axL.legend(fontsize=6, frameon=False, loc="upper left", bbox_to_anchor=(0.0, 0.98))
     # Panel a holds no between-group information: say so, because the separate ordinations
