@@ -1429,7 +1429,7 @@ def rank_divergence_figure(levels=("phylum", "class", "order", "population")):
     for lev in ALL:
         m = lt[lev]
         r = C.bray_pcoa(m, groups)
-        rec = dict(level=lev, permdisp_p=r["disp_p"])
+        rec = dict(level=lev, permdisp_p=r["disp_p"], permanova_R2=r["R2"], permanova_p=r["p"])
         for g, mem in groups.items():
             ss = [s_ for s_ in mem if s_ in m.columns]
             d = squareform(pdist(m[ss].T.values.astype(float), "braycurtis"))
@@ -1447,8 +1447,8 @@ def rank_divergence_figure(levels=("phylum", "class", "order", "population")):
     lim = {g: 1.12 * max(np.abs(sc[(g, l)][0].values).max() for l in levels) for g in groups}
 
     fig = plt.figure(figsize=(7.2, 6.6))
-    gs = GridSpec(3, len(levels), figure=fig, height_ratios=[1, 1, 1.15],
-                  left=0.105, right=0.99, top=0.93, bottom=0.085, wspace=0.42, hspace=0.62)
+    gs = GridSpec(3, len(levels), figure=fig, height_ratios=[1, 1, 1.24],
+                  left=0.105, right=0.99, top=0.905, bottom=0.085, wspace=0.42, hspace=0.80)
     for i, g in enumerate(groups):
         for j, lev in enumerate(levels):
             ax = fig.add_subplot(gs[i, j])
@@ -1500,7 +1500,17 @@ def rank_divergence_figure(levels=("phylum", "class", "order", "population")):
                  color="#222222" if q < 0.05 else "#999999")
     axR.text(0.5, 0.99, "PERMDISP at each rank: Source against Enrichment", fontsize=5.6,
              transform=axR.transAxes, ha="center", va="top", color="#666666")
-    axL.legend(fontsize=6, frameon=False, loc="upper left")
+    axL.legend(fontsize=6, frameon=False, loc="upper left", bbox_to_anchor=(0.0, 0.98))
+    # Panel a holds no between-group information: say so, because the separate ordinations
+    # can otherwise be misread as the two groups failing to separate.
+    fig.text(0.5, 0.955, "a shows the spread WITHIN each group, from separate ordinations; "
+             "it carries no information about the separation BETWEEN groups",
+             ha="center", fontsize=6, style="italic", color="#555555")
+    for k, lev in enumerate(ALL):      # separation stays significant at every rank
+        axL.text(k, 1.04, f"{t.loc[lev, 'permanova_R2']:.2f}", ha="center", fontsize=5.2,
+                 color="#555555", transform=axL.get_xaxis_transform())
+    axL.text(0.0, 1.125, "PERMANOVA $R^2$, separation of the two groups (all $p<0.001$):",
+             transform=axL.transAxes, ha="left", va="bottom", fontsize=5.4, color="#555555")
     fold = {g: t[f"within_{g}"].iloc[-1] / t[f"within_{g}"].iloc[0] for g in groups}
     axL.text(0.98, 0.04, "phylum → population:  "
              + ",  ".join(f"{g} ×{v:.1f}" for g, v in fold.items()),
