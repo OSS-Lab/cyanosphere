@@ -1505,9 +1505,10 @@ def rank_divergence_figure(levels=("phylum", "class", "order", "population")):
     fig.text(0.5, 0.955, "a shows the spread WITHIN each group, from separate ordinations; "
              "it carries no information about the separation BETWEEN groups",
              ha="center", fontsize=6, style="italic", color="#555555")
-    for lab, ax in (("a", fig.axes[0]), ("b", axB)):
-        ax.text(-0.30 if lab == "a" else -0.22, 1.12, lab, transform=ax.transAxes,
-                fontsize=9, fontweight="bold", va="top")
+    fig.axes[0].text(-0.30, 1.12, "a", transform=fig.axes[0].transAxes, fontsize=9,
+                     fontweight="bold", va="top")
+    axB.text(-0.072, 1.16, "b", transform=axB.transAxes, fontsize=9, fontweight="bold",
+             va="top", clip_on=False)
     C.polish(fig)
     fig.savefig(C.OUT / "si" / "S_rank_divergence.pdf")
     fig.savefig(C.OUT / "si" / "S_rank_divergence.png", dpi=220)
