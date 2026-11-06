@@ -1495,12 +1495,11 @@ def rank_divergence_figure(levels=("phylum", "class", "order", "population")):
     axR.set_ylabel("Mean distance of a sample to its group\ncentroid, in Bray–Curtis PCoA space", fontsize=6.3)
     for k, lev in enumerate(ALL):
         q = t.loc[lev, "permdisp_p"]
-        axR.text(k, 0.88, C.stars(q) if q < 0.05 else "n.s.", ha="center",
+        axR.text(k, 0.955, C.stars(q) if q < 0.05 else "n.s.", ha="center",
                  fontsize=6.6 if q < 0.05 else 5.0, fontweight="bold" if q < 0.05 else "normal",
                  color="#222222" if q < 0.05 else "#999999")
-    axR.text(0.5, 1.00, "PERMDISP: is one group more variable than the other?\n"
-             "(a test of spread, not of separation)", fontsize=5.4,
-             transform=axR.transAxes, ha="center", va="top", color="#666666")
+    axR.text(0.5, 1.035, "PERMDISP: is one group more variable than the other?", fontsize=5.6,
+             transform=axR.transAxes, ha="center", va="bottom", color="#666666")
     axL.legend(fontsize=6, frameon=False, loc="upper left", bbox_to_anchor=(0.0, 0.98))
     # Panel a holds no between-group information: say so, because the separate ordinations
     # can otherwise be misread as the two groups failing to separate.
@@ -1510,8 +1509,9 @@ def rank_divergence_figure(levels=("phylum", "class", "order", "population")):
     for k, lev in enumerate(ALL):      # separation stays significant at every rank
         axL.text(k, 1.04, f"{t.loc[lev, 'permanova_R2']:.2f}", ha="center", fontsize=5.2,
                  color="#555555", transform=axL.get_xaxis_transform())
-    axL.text(0.0, 1.125, "PERMANOVA $R^2$, separation of the two groups (all $p<0.001$):",
-             transform=axL.transAxes, ha="left", va="bottom", fontsize=5.4, color="#555555")
+    axL.text(0.0, 1.115, "for context, PERMANOVA $R^2$ for the separation of the two groups "
+             "(all $p<0.001$):", transform=axL.transAxes, ha="left", va="bottom",
+             fontsize=5.4, color="#555555")
     fold = {g: t[f"within_{g}"].iloc[-1] / t[f"within_{g}"].iloc[0] for g in groups}
     axL.text(0.98, 0.04, "phylum → population:  "
              + ",  ".join(f"{g} ×{v:.1f}" for g, v in fold.items()),
