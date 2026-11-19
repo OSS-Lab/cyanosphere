@@ -1769,6 +1769,27 @@ def f4_turnover(ax, t):
     # cannot see what it is has no way to judge any point's height against it.
     ax.annotate(f"whole community, {base:.0f}%", xy=(4.5, base), xytext=(4.5, base + 3),
                 ha="right", va="bottom", fontsize=5.2, color="#777777", zorder=5)
+    # The bulk correlation here is near-trivial: in communities where 74% of all coverage is
+    # new, a function whose share rose almost has to have risen on new carriers (Spearman 0.68).
+    # What is not trivial are the two regions marked below, so mark them rather than leaving the
+    # reader a cloud: functions holding their abundance on different carriers (redundancy), and
+    # the near-absence of functions that grew on the carriers already present.
+    FLAT = 0.5
+    n_flat_new = int(((x.abs() <= FLAT) & (d.turnover > base)).sum())
+    n_up_kept = int(((x > FLAT) & (d.turnover <= base)).sum())
+    n_up_new = int(((x > FLAT) & (d.turnover > base)).sum())
+    ax.add_patch(mpatches.Rectangle((-FLAT, base), 2 * FLAT, 122 - base, facecolor="#4c7fb8",
+                           alpha=0.07, lw=0, zorder=0))
+    ax.add_patch(mpatches.Rectangle((FLAT, -4), 4.6 - FLAT, base + 4, facecolor="#b8794c",
+                           alpha=0.07, lw=0, zorder=0))
+    ax.annotate(f"same abundance,\ndifferent carriers ($n$={n_flat_new})", xy=(0, 118),
+                ha="center", va="top", fontsize=5.2, color="#2f5c8f", zorder=5, linespacing=1.15)
+    # Keep this clear of the NAD(P)H:quinone oxidoreductase label, which sits at the bottom left
+    # of the same shaded region.
+    ax.annotate(f"grew on the carriers already\npresent ($n$={n_up_kept}, against {n_up_new} on new ones)",
+                xy=(4.5, 46), ha="right", va="center", fontsize=5.2, color="#8f5c2f",
+                zorder=5, linespacing=1.15)
+
     key = [m for m in F4_KEY if m in d.index]
     rest = d.index.difference(key)
     ax.scatter(x[rest], d.turnover[rest], s=6, color="#c4c4c4", lw=0, zorder=2)
