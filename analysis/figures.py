@@ -149,7 +149,7 @@ def ellipse(ax, xy, color, dashed=False, n_std=2.0):
 
 
 def label_column(ax, pts, x_col, ha, fontsize=7.2, min_gap=None, color="#222222",
-                 y_range=None):
+                 y_range=None, lo_pad=0.5):
     """
     Stack labels in one column at x_col, each as close as possible to its
     point's height, never closer than min_gap to the next (in points), with a
@@ -183,7 +183,7 @@ def label_column(ax, pts, x_col, ha, fontsize=7.2, min_gap=None, color="#222222"
         ys[i] = max(ys[i], ys[i - 1] + gap)
     shift = (np.mean([to_disp((p[0], p[1]))[1] for p in pts]) - np.mean(ys))
     ys = [y + min(shift, 0) for y in ys]
-    lo = to_disp((0, ax.get_ylim()[0]))[1] + gap / 2
+    lo = to_disp((0, ax.get_ylim()[0]))[1] + gap * lo_pad
     if ys[0] < lo:
         ys = [y + lo - ys[0] for y in ys]
     xc = to_disp((x_col, 0))[0]
@@ -536,6 +536,17 @@ E3_GROUPS = [
 ]
 
 
+# Fig 3E columns, grouped by the dominant cyanobacterial population on RpL19 (Fig 2D); the MAGs
+# capture too little of the cyanobacteria in M_67, M_132, M_133 and M_77 to name it from them
+E3_COLS = [("Mainly picocyanobacteria", [("M_71", "WH-5701"), ("M_133", "WH-5701"),
+                                         ("M_132", "MW101C3\n+ATX-6F1"), ("M_67", "ATX-6F1\n+Lepto.*")]),
+           ("Mainly filamentous", [("M_63", "Micro-\ncoleus"), ("M_77", "Pseud-\nanabaena"),
+                                   ("M_135", "JAAUUE01"), ("M_134", "JAAUUE01\n+WH-5701")])]
+# second population shown where it holds >= 20% of RpL19 coverage (Fig 2D); Lepto.*, the unnamed
+# lineage placed beside Leptolyngbyaceae
+E3_ORDER = [smp for _, cols in E3_COLS for smp, _ in cols]
+
+
 class Page:
     """A matplotlib figure addressed in points from the top-left corner."""
 
@@ -557,8 +568,12 @@ class Page:
     def title(self, x, y, s, size=8):
         self.text(x, y, s, fontsize=size, fontweight="bold", ha="center")
 
-    def save(self, path, crops):
-        """Save, then place each schematic crop {name: (x0, y0, x1, y1)} as vector."""
+    def save(self, path, crops, masks=(), letters=(), frames=()):
+        """Save, then place each schematic crop {name: (x0, y0, x1, y1)} as vector.
+
+        masks: page rectangles painted white over the crops (the panel letters drawn in
+        Affinity, which sit off the grid); letters: (x, y, s) drawn on top afterwards at the
+        same size and anchor as Page.letter, so every letter of a figure lines up."""
         import pymupdf
         tmp = path.with_suffix(".tmp.pdf")
         C.polish(self.fig)
@@ -570,6 +585,13 @@ class Page:
             src = pymupdf.open(SCHEM / f"{name}.pdf")
             doc[0].show_pdf_page(pymupdf.Rect(*r), src, 0, keep_proportion=True,
                                  clip=pymupdf.Rect(*clip) if clip else None)
+        for m in masks:
+            doc[0].draw_rect(pymupdf.Rect(*m), color=None, fill=(1, 1, 1), overlay=True)
+        for f in frames:
+            doc[0].draw_rect(pymupdf.Rect(*f), color=(0, 0, 0), width=0.4, overlay=True)
+        for x, y, s in letters:
+            # Page.letter is 10 pt bold, anchored at the top of the text box: baseline ~ y + 9
+            doc[0].insert_text((x + 0.4, y + 9.1), s, fontname="hebo", fontsize=10)
         doc.save(path, garbage=4, deflate=True)
         tmp.unlink()
         C.crop_pdf(path)
@@ -702,25 +724,43 @@ def f3_two_metrics(ax, t):
         ax.scatter(sub.cov_l2fc, sub.cnt_l2fc, s=size, color=CLS[cls], lw=0.35,
                    edgecolor="#333333" if cls != "neither" else "none", zorder=2 + order.index((cls, size)),
                    label=f"{cls} ({int((t.niche_class == cls).sum())})")
-    lo = d.cov_l2fc.min() - 3.2
+    lo = d.cov_l2fc.min() - 2.6
     ax.set_xlim(lo, d.cov_l2fc.max() + 0.4)
     ax.set_ylim(d.cnt_l2fc.min() - 0.3, d.cnt_l2fc.max() + 0.5)
-    lab = d.index[(d.niche_class == "count-based only") | (d.index.isin(F3_KEY_BOTH) & (d.niche_class == "both metrics"))]
-    pts = [(d.loc[m, "cov_l2fc"], d.loc[m, "cnt_l2fc"], short(m, names, False)) for m in lab]
-    label_column(ax, pts, x_col=lo + 0.1, ha="left", fontsize=5.4)
-    col = {short(m, names, False): CLS[d.loc[m, "niche_class"]] for m in lab}
-    for t_ in ax.texts:
-        if t_.get_text() in col:
-            t_.set_color(col[t_.get_text()])
+    # count-based-only modules: a column just left of their cluster (x ~ 0), short leaders
+    cnt_only = d.index[d.niche_class == "count-based only"]
+    pts = [(d.loc[m, "cov_l2fc"], d.loc[m, "cnt_l2fc"], short(m, names, False)) for m in cnt_only]
+    label_column(ax, pts, x_col=-0.55, ha="right", fontsize=5.4, color=CLS["count-based only"])
+    # imposed functions and the extremes of each metric, labelled beside their points
+    # imposed functions and the extremes of each metric: labels in empty space, one label per
+    # group of neighbouring points (several leaders)
+    place = [("NAD(P)H:quinone\noxidoreductase", ["M00145"], (5.45, 4.35), "right"),
+             ("Trehalose biosynthesis", ["M00565"], (2.25, 4.47), "right"),
+             ("Nitrate assimilation\nand reduction", ["M00615", "M00531"], (1.95, 3.95), "right"),
+             ("Denitrification", ["M00529"], (0.95, 3.4), "right"),
+             ("PSI, PSII, cyt. b$_6$f", ["M00163", "M00161", "M00162"], (5.45, 1.2), "right"),
+             ("Nitrogen fixation", ["M00175"], (5.45, 2.6), "right")]
+    for lab, mods, (tx, ty), ha in place:
+        mods = [m for m in mods if m in d.index]
+        if not mods:
+            continue
+        cls = d.loc[mods[0], "niche_class"]
+        col = CLS[cls] if cls != "neither" else "#666666"
+        for k, m in enumerate(mods):          # one visible label; extra leaders from invisible copies
+            ax.annotate(lab, xy=(d.loc[m, "cov_l2fc"], d.loc[m, "cnt_l2fc"]), xytext=(tx, ty), ha=ha, va="center",
+                        fontsize=5.2, linespacing=1.05, color=col if k == 0 else "none", zorder=6,
+                        arrowprops=dict(arrowstyle="-", lw=0.4, color="#999999", shrinkA=1, shrinkB=2.5))
     ax.set_xlabel("Coverage-based log$_2$FC")
     ax.set_ylabel("Count-based log$_2$FC")
-    ax.text(0.98, 0.98, "enrichment / source", transform=ax.transAxes, ha="right", va="top", fontsize=5.8, color="#444444")
-    ax.legend(loc="lower right", fontsize=5.4, frameon=True, framealpha=0.9, edgecolor="#cccccc",
+    ax.text(0.02, 0.98, "enrichment / source", transform=ax.transAxes, ha="left", va="top", fontsize=5.8, color="#444444")
+    ax.legend(loc="lower left", fontsize=5.4, frameon=True, framealpha=0.9, edgecolor="#cccccc",
               handletextpad=0.1, borderpad=0.3, labelspacing=0.25)
     return d.niche_class.value_counts().to_dict()
 
 
-F3_CYANO, F3_HETERO, F3_MID = "#1b7837", "#2166ac", "#f2f2f2"
+# Fig 3E: Cyanobacteriota in its phylum colour (as Fig 2B, 4B); other bacteria in a neutral sand,
+# so neither clashes with the Source (navy) / Enrichment (mint) group colours
+F3_CYANO, F3_HETERO, F3_MID = "#2e9e4f", "#e4d3b0", "#f2f2f2"
 
 
 def f3_partition(page, x0, y0, x1, y1, t, cbar_x=None):
@@ -731,10 +771,8 @@ def f3_partition(page, x0, y0, x1, y1, t, cbar_x=None):
     enr.PANEL_E_MODULES = [m for _, rows in E3_GROUPS for m, _ in rows]
     dol = enr.division_of_labour()
     piv = dol.pivot_table(index="module", columns="sample", values="cyano_percent", dropna=False)
-    piv = piv.reindex(index=enr.PANEL_E_MODULES, columns=E_ORDER)
-    rep = C.mag_representation().reindex(E_ORDER)
-    cmap = LinearSegmentedColormap.from_list("cyano_het", [F3_HETERO, F3_MID, F3_CYANO])
-    norm = Normalize(0, 100)
+    piv = piv.reindex(index=enr.PANEL_E_MODULES, columns=E3_ORDER)
+    rep = C.mag_representation().reindex(E3_ORDER)
     gap = 0.45
     n_rows = len(enr.PANEL_E_MODULES) + gap * (len(E3_GROUPS) - 1)
     ax = page.ax(x0, y0, x1, y1)
@@ -745,49 +783,112 @@ def f3_partition(page, x0, y0, x1, y1, t, cbar_x=None):
         ys = []
         for m, lab in members:
             ys.append(y)
-            for j, smp in enumerate(E_ORDER):
+            for j, smp in enumerate(E3_ORDER):
                 v = piv.loc[m, smp]
                 if np.isnan(v):
                     ax.add_patch(mpatches.Rectangle((j - 0.5, y - 0.5), 1, 1, fc="white", ec="#d0d0d0",
                                                     lw=0.4, hatch="////"))
                     continue
-                ax.add_patch(mpatches.Rectangle((j - 0.5, y - 0.5), 1, 1, fc=cmap(norm(v)), ec="white", lw=0.6))
-                ax.text(j, y, f"{v:.0f}", ha="center", va="center", fontsize=5.4,
-                        color="white" if abs(v - 50) > 30 else "#222222")
+                # split bar: the cyanobacterial share fills from the left, the rest is other bacteria
+                h = 0.78
+                ax.add_patch(mpatches.Rectangle((j - 0.46, y - h / 2), 0.92, h, fc=F3_HETERO, ec="none"))
+                ax.add_patch(mpatches.Rectangle((j - 0.46, y - h / 2), 0.92 * v / 100, h, fc=F3_CYANO, ec="none"))
+                ax.text(j, y, f"{v:.0f}", ha="center", va="center", fontsize=5.4, color="#111111",
+                        path_effects=[__import__("matplotlib.patheffects").patheffects.withStroke(linewidth=1.4, foreground="white")])
             ax.text(-0.65, y, lab, ha="right", va="center", fontsize=6.4)
             y -= 1
-        gx = (8 - x0) / ((x1 - x0) / len(E_ORDER)) - 0.5      # group labels at 8 pt from the page edge
+        gx = (8 - x0) / ((x1 - x0) / len(E3_ORDER)) - 0.5      # group labels at 8 pt from the page edge
         ax.text(gx, np.mean(ys), g, ha="left", va="center", fontsize=6.6, fontweight="bold")
-    for j, smp in enumerate(E_ORDER):
+    for j, smp in enumerate(E3_ORDER):
         ax.text(j, -0.65, smp, ha="center", va="top", fontsize=6.2)
         ax.text(j, -1.55, f"{rep[smp]:.0f}", ha="center", va="top", fontsize=5.6, color="#666666")
     ax.text(-0.65, -1.55, "cyanobacteria captured by MAGs (%)", ha="right", va="top",
             fontsize=5.6, color="#666666", style="italic")
-    ax.set_xlim(-0.5, len(E_ORDER) - 0.5)
+    # header: dominant cyanobacterium of each enrichment (RpL19), grouped
+    j = 0
+    for grp, cols in E3_COLS:
+        j0 = j
+        k = 0
+        while k < len(cols):                      # one label over neighbours sharing a dominant
+            lab = cols[k][1]
+            run = 1
+            while k + run < len(cols) and cols[k + run][1] == lab:
+                run += 1
+            ax.text(j + (run - 1) / 2, n_rows - 0.35, lab, ha="center", va="bottom", fontsize=4.7,
+                    linespacing=0.95, style="italic" if lab.startswith(("Micro", "Pseud")) else "normal")
+            j += run; k += run
+        ax.plot([j0 - 0.42, j - 0.58], [n_rows + 1.05] * 2, color="#555555", lw=0.6, clip_on=False)
+        ax.text((j0 + j - 1) / 2, n_rows + 1.2, grp, ha="center", va="bottom", fontsize=6.0, fontweight="bold")
+        if j < len(E3_ORDER):
+            ax.axvline(j - 0.5, color="#888888", lw=0.5, ls=":", ymin=0.02, ymax=0.98)
+    ax.text(-0.65, n_rows - 0.35, "dominant cyanobacterium (RpL19)", ha="right", va="bottom", fontsize=5.3,
+            color="#666666", style="italic")
+    ax.set_xlim(-0.5, len(E3_ORDER) - 0.5)
     ax.set_ylim(-0.5, n_rows - 0.5)
     ax.axis("off")
-    cx = cbar_x if cbar_x is not None else x1 + 14
-    cax = page.ax(cx, y0 + 6, cx + 4, y1 - 30)
-    cb = page.fig.colorbar(mpl.cm.ScalarMappable(norm=norm, cmap=cmap), cax=cax, ticks=[0, 50, 100])
-    cb.ax.tick_params(labelsize=5.8, length=1.5, width=0.4, pad=1)
-    cb.outline.set_linewidth(0)
-    cb.ax.text(0.5, 1.03, "cyano-\nbacteria", transform=cb.ax.transAxes, ha="center", va="bottom",
-               fontsize=5.8, color=F3_CYANO)
-    cb.ax.text(0.5, -0.03, "hetero-\ntrophs", transform=cb.ax.transAxes, ha="center", va="top",
-               fontsize=5.8, color=F3_HETERO)
-    cb.set_label("% of encoding-MAG coverage", fontsize=6, labelpad=3)
-    cb.ax.yaxis.set_label_position("left")
-    kx, ky = cx - 10, y1 - 4                       # key for the hatched cells
-    page.fig.patches.append(mpatches.Rectangle((kx / page.w, 1 - (ky + 7) / page.h), 10 / page.w, 7 / page.h,
-                            transform=page.fig.transFigure, fc="white", ec="#b0b0b0", lw=0.4, hatch="////"))
-    page.text(kx + 13, ky + 0.5, "no detected MAG\nencodes the module", fontsize=5.6, ha="left")
+    # key: one row under the table
+    kx, ky = x0 - 136, y1 + 30
+    for i, (fc, lab, hatch) in enumerate(((F3_CYANO, "Cyanobacteria (number, % of encoding-MAG coverage)", None),
+                                          (F3_HETERO, "Other bacteria", None),
+                                          ("white", "No detected MAG encodes the module", "////"))):
+        x = kx + (0, 196, 268)[i]
+        page.fig.patches.append(mpatches.Rectangle((x / page.w, 1 - (ky + 7) / page.h), 10 / page.w, 7 / page.h,
+                                transform=page.fig.transFigure, fc=fc, ec="#b0b0b0" if hatch else "none",
+                                lw=0.4, hatch=hatch))
+        page.text(x + 13, ky, lab, fontsize=5.6, ha="left")
     return piv
 
 
 F3_BETWEEN = "#9a9a9a"
+F3_PATTERN = [("cyanobacterial everywhere", "Cyanobacteria, all", F3_CYANO),
+              ("shared", "Shared", "#a9d8b3"),
+              ("switching", "Switching", "#8c6bb1"),
+              ("heterotrophic everywhere", "Others, all", F3_HETERO)]
 
 
-def f3_convergence(ax):
+def f3_patterns(page, x0, y0, x1, y1):
+    """Fig 3F: top, share of cases in which the community retains a module (contigs) when a
+    detected cyanobacterial MAG encodes it and when none does; bottom, carrier pattern of the
+    modules present in all enrichments with good MAG capture, by two-metric class."""
+    r, pat = enr.carrier_patterns()
+    top = page.ax(x0 + 40, y0, x1, y0 + 30)
+    vals = [(f"encoded (n = {r['n_encoded']})", 100 * r["retained_if_encoded"]),
+            (f"not encoded (n = {r['n_lacking']})", 100 * r["retained_if_lacking"])]
+    for i, (lab, v) in enumerate(vals):
+        top.barh(1 - i, v, height=0.62, color=F3_CYANO if i == 0 else F3_HETERO, lw=0)
+        top.text(v + 2, 1 - i, f"{v:.0f}%", va="center", fontsize=5.4)
+    top.set_yticks([1, 0], [v[0] for v in vals], fontsize=5.4)
+    top.set_xlim(0, 100); top.set_xticks([0, 50, 100])
+    top.tick_params(axis="x", labelsize=5.4, pad=1); top.tick_params(axis="y", length=0, pad=2)
+    top.set_xlabel("Retained by the community (%)", fontsize=5.6, labelpad=1)
+    top.spines[["top", "right"]].set_visible(False)
+    page.text(x0, y0 - 9, "By cyanobacteria:", fontsize=5.6, ha="left", style="italic")
+    top.text(1.0, 1.12, f"Fisher $p$ = {r['p']:.2f}", transform=top.transAxes, ha="right", va="bottom", fontsize=5.4)
+    bot = page.ax(x0 + 40, y0 + 62, x1, y1)
+    classes = [("both metrics", "Both"), ("coverage-based only", "Coverage"), ("count-based only", "Count"),
+               ("neither", "Neither")]
+    total = enr.two_metric("rpl19")[0].niche_class.value_counts()     # all modules of Fig 3D
+    for i, (c, lab) in enumerate(classes):
+        sub = pat[pat.niche_class == c].pattern.value_counts()
+        n, left = int(sub.sum()), 0
+        for key, _, col in F3_PATTERN:
+            w = 100 * sub.get(key, 0) / n if n else 0
+            bot.barh(len(classes) - 1 - i, w, left=left, height=0.66, color=col, lw=0)
+            left += w
+        bot.text(101, len(classes) - 1 - i, f"{n}/{total.get(c, 0)}", va="center", fontsize=5.0, color="#555555")
+    bot.set_yticks(range(len(classes))[::-1], [c[1] for c in classes], fontsize=5.6)
+    bot.set_xlim(0, 100); bot.set_xticks([0, 50, 100])
+    bot.tick_params(axis="x", labelsize=5.4, pad=1); bot.tick_params(axis="y", length=0, pad=2)
+    bot.set_xlabel("Modules (%)", fontsize=5.6, labelpad=1)
+    bot.spines[["top", "right", "left"]].set_visible(False)
+    bot.text(-0.02, 1.04, "Increased on:", transform=bot.transAxes, ha="right", va="bottom", fontsize=5.6, style="italic")
+    hs = [mpatches.Patch(color=col, label=lab) for _, lab, col in F3_PATTERN]
+    bot.legend(handles=hs, loc="upper center", bbox_to_anchor=(0.3, -0.3), ncol=2, fontsize=5.2, frameon=False,
+               handlelength=0.9, handletextpad=0.3, columnspacing=0.6, labelspacing=0.25)
+    return r, pat
+
+
+def f3_convergence(ax, headers=False):
     """Fig 3B bottom: coverage shared by pairs of samples (1 - Bray-Curtis) within the
     enrichments, within the source, and between an enrichment and a source sample, for
     populations and for function on both metrics. The between-group pairs are the reference
@@ -798,10 +899,14 @@ def f3_convergence(ax):
     lt = tx.level_tables()
     rows = [("Populations\n(RpL19)", "population"), ("Function,\ncoverage", "function, coverage"),
             ("Function,\ncount", "function, count")]
+    if headers:
+        rows = [("Populations (RpL19)", "population"), ("Function, coverage-based", "function, coverage"),
+                ("Function, count-based", "function, count")]
     rng = np.random.default_rng(3)
     out = {}
+    sp = 1.45 if headers else 1.0                      # row spacing (headers need their own line)
     for i, (lab, key) in enumerate(rows):
-        y0 = len(rows) - 1 - i
+        y0 = (len(rows) - 1 - i) * sp
         m = lt[key]
         sets = [(0.27, "Enrichment", 1 - pdist(m[C.ENRICHMENT].T.values, "braycurtis")),
                 (0.0, "Source", 1 - pdist(m[C.SOURCE].T.values, "braycurtis")),
@@ -820,9 +925,16 @@ def f3_convergence(ax):
                     transform=ax.get_yaxis_transform())
             out[(key, g)] = med
     ax.set_xlim(0, 1)
-    ax.set_ylim(-0.5, len(rows) - 0.5)
     similarity_ticks(ax)
-    ax.set_yticks(range(len(rows))[::-1], [r[0] for r in rows], fontsize=6)
+    if headers:
+        ax.set_ylim(-0.45, (len(rows) - 1) * sp + 0.75)
+        for i, (lab, _) in enumerate(rows):
+            ax.text(0.0, (len(rows) - 1 - i) * sp + 0.55, lab, ha="left", va="center", fontsize=6, fontweight="bold",
+                    color="#333333")
+        ax.set_yticks([])
+    else:
+        ax.set_ylim(-0.5, len(rows) - 0.5)
+        ax.set_yticks(range(len(rows))[::-1], [r[0] for r in rows], fontsize=6)
     ax.tick_params(axis="y", length=0)
     ax.set_xlabel(SIMILARITY_LABEL, fontsize=6.5, labelpad=2)
     ax.grid(axis="x", color=GRID, lw=0.5, zorder=0)
@@ -838,30 +950,41 @@ def compose_fig3():
     import taxonomy as tx
     small_style()
     t, cov_m, _ = enr.two_metric("rpl19")
-    W, H = 510, 470
+    # Grid: left column 0-262 (A, B), right column 266-510 (C, D); letters at x = 4 and 266,
+    # all on their row's title line. B and D share top (96) and bottom (256) edges.
+    W, H = 510, 522
     pg = Page(W, H)
-    pg.title(134, 0, "Functional annotation workflow")
-    pg.title(389, 0, "Enrichment conditions")
-    pg.letter(4, 70, "B"); pg.title(138, 70, "Separation and convergence of function")
-    r = f2_rank_pcoa(pg.ax(102, 98, 216, 150), tx.level_tables()["function, coverage"],
+    pg.title(127, 0, "Functional annotation workflow")
+    pg.title(383, 0, "Enrichment conditions")
+    pg.letter(4, 70, "B"); pg.title(127, 70, "Separation and convergence of function")
+    BX = (40, 230)                                   # B: both plots share this axes width
+    r = f2_rank_pcoa(pg.ax(BX[0], 98, BX[1], 156), tx.level_tables()["function, coverage"],
                      "Function (coverage-based)")
-    conv = f3_convergence(pg.ax(102, 176, 216, 252))
+    conv = f3_convergence(pg.ax(BX[0], 184, BX[1], 256), headers=True)
     hs = [plt.Line2D([], [], ls="", marker=F2_MARKER[g], ms=4, color=C.GROUP_COLOR[g],
                      mec="#333333" if g == "Enrichment" else "white", mew=0.4, label=g)
           for g in ("Source", "Enrichment")]
     hs.append(plt.Line2D([], [], ls="", marker="D", ms=3.5, color=F3_BETWEEN, mec="white", mew=0.4,
-                         label="Enrichment vs\nsource (pairs)"))
-    pg.fig.legend(handles=hs, loc="upper left", ncol=1, fontsize=6, frameon=False,
-                  bbox_to_anchor=(4 / W, 1 - 100 / H), handletextpad=0.2, labelspacing=0.5)
-    pg.letter(266, 70, "D"); pg.title(390, 70, "Functions selected in the enrichments")
-    axd = pg.ax(308, 88, 503, 250)
+                         label="Enrichment vs source"))
+    pg.fig.legend(handles=hs, loc="upper center", ncol=3, fontsize=5.8, frameon=False,
+                  bbox_to_anchor=(135 / W, 1 - 168 / H), handletextpad=0.1, columnspacing=0.9)
+    pg.letter(260, 70, "D"); pg.title(383, 70, "Functions selected in the enrichments")
+    axd = pg.ax(292, 92, 506, 256)
     v = f3_two_metrics(axd, t)
     axd.xaxis.label.set_size(6.5); axd.yaxis.label.set_size(6.5)
     axd.tick_params(labelsize=6)
-    pg.letter(4, 276, "E"); pg.title(W / 2, 276, "Partitioning of selected functions between cyanobacteria and heterotrophs")
-    f3_partition(pg, 172, 294, 420, 444, t, cbar_x=438)
-    pg.save(C.OUT / "FIG3.pdf", {"fig3A_workflow": ((0, 12, 268, 62), (0, 9.5, 243, 58.5)),
-                                 "fig3C_conditions": ((268, 12, 510, 62), (0, 9.5, 213, 58.5))})
+    pg.letter(4, 282, "E"); pg.title(188, 282, "Partitioning of selected functions between cyanobacteria and other bacteria")
+    f3_partition(pg, 140, 330, 374, 480, t)
+    pg.letter(384, 282, "F"); pg.title(447, 282, "Carriers across enrichments")
+    f3_patterns(pg, 392, 316, 492, 470)
+    # schematics: clipped to the inside of their Affinity frames (which carry the letters on
+    # their top-left corners), placed in equal code-drawn frames; letters on the title line
+    FA, FC = (4, 12, 250, 64), (260, 12, 506, 64)
+    inset = lambda f: (f[0] + 1, f[1] + 1, f[2] - 1, f[3] - 1)
+    pg.save(C.OUT / "FIG3.pdf", {"fig3A_workflow": (inset(FA), (7.0, 10.2, 229.0, 54.8)),
+                                 "fig3C_conditions": (inset(FC), (5.0, 10.2, 206.2, 54.8))},
+            masks=[(4.5, 12.6, 14.5, 25.0), (268.6, 12.9, 277.6, 24.6)],
+            letters=[(4, 0, "A"), (260, 0, "C")], frames=[FA, FC])
     return dict(R2=r["R2"], p=r["p"], disp_p=r["disp_p"],
                 **{f"{k[0]}|{k[1]}": round(x, 3) for k, x in conv.items()}), v
 
@@ -934,7 +1057,7 @@ def f4_two_metrics(ax, res, names):
     up = [(r.l2fc_cov, r.l2fc_cnt, short(m, nm, False)) for m, r in hi[hi.l2fc_cnt + hi.l2fc_cov > 0].iterrows()]
     dn = [(r.l2fc_cov, r.l2fc_cnt, short(m, nm, False)) for m, r in hi[hi.l2fc_cnt + hi.l2fc_cov <= 0].iterrows()]
     label_column(ax, up, x_col=-lim + 0.15, ha="left", fontsize=5.0, color="#444444")
-    label_column(ax, dn, x_col=lim - 0.15, ha="right", fontsize=5.0, color="#444444")
+    label_column(ax, dn, x_col=lim - 0.15, ha="right", fontsize=5.0, color="#444444", lo_pad=2.6)
     ax.set_xlim(-lim, lim); ax.set_ylim(-lim, lim)
     ax.set_xlabel("Coverage-based log$_2$FC")
     ax.set_ylabel("Count-based log$_2$FC")
@@ -1614,28 +1737,115 @@ def f4_pcoa(ax, mat):
     return r
 
 
+F4_KEY = {"M00175": ("Nitrogen fixation", "#2e9e4f"), "menaquinone": ("Menaquinone", "#8c4fb0"),
+          "M00912": ("NAD", "#8c4fb0"), "M00950": ("Biotin", "#8c4fb0"),
+          "M00119": ("Pantothenate", "#8c4fb0"), "M00597": ("Anoxygenic PSII", "#c0392b"),
+          "M00161": ("Photosystem II", "#2e9e4f"), "M00165": ("Calvin cycle", "#2e9e4f"),
+          "M00145": ("NAD(P)H:quinone oxidoreductase", "#2e9e4f"), "M00156": ("cbb3 oxidase", "#c0392b")}
+CARRIER_COL = {"Calothrix": "#1f6f38", "Other cyanobacteria": "#8fd19e", "Kapabacteria": "#1d4f73",
+               "Other Bacteroidota": "#6fa8d0", "Acidobacteriota": "#c08a2e",
+               "Alphaproteobacteria": "#d1495b", "Gammaproteobacteria": "#f0a3a3",
+               "Other bacteria": "#cfcfcf"}
+
+
+def f4_turnover(ax, t):
+    """Fig 4E: change in the share of genome coverage held by a function's carriers (x)
+    against carrier turnover (y), one point per module; dashed line, turnover of the
+    community as a whole. Above it: functions taken over by taxa absent with nitrate;
+    below: functions kept by carriers present in both media."""
+    d = t.dropna(subset=["turnover"])
+    d = d[d.share_nvnn >= 2]
+    x = np.log2((d.share_nvnn + 0.5) / (d.share_replete + 0.5))
+    base, (blo, bhi) = t.attrs["baseline"], t.attrs["baseline_range"]
+    ax.axhspan(blo, bhi, color="#eeeeee", lw=0, zorder=0)
+    ax.axhline(base, color="#777777", lw=0.7, ls="--", zorder=1)
+    ax.axvline(0, color="#bbbbbb", lw=0.6, zorder=1)
+    key = [m for m in F4_KEY if m in d.index]
+    rest = d.index.difference(key)
+    ax.scatter(x[rest], d.turnover[rest], s=6, color="#c4c4c4", lw=0, zorder=2)
+    # hand-placed labels (offsets in data units: x log2, y %), leaders to the points
+    off = {"M00175": (-0.2, 9, "right"), "menaquinone": (-0.25, -10, "right"), "M00912": (-0.3, 8, "right"),
+           "M00950": (-0.3, 8, "right"), "M00119": (-0.35, 9, "right"), "M00597": (0.3, -9, "left"),
+           "M00161": (0.3, -8, "left"), "M00165": (0.3, 7, "left"), "M00145": (0.3, 3, "left"),
+           "M00156": (0.3, 7, "left")}
+    for m in key:
+        lab, col = F4_KEY[m]
+        ax.scatter(x[m], d.turnover[m], s=22, color=col, edgecolor="#333333", lw=0.4, zorder=4)
+        dx, dy, ha = off.get(m, (0.3, 6, "left"))
+        ax.annotate(lab, xy=(x[m], d.turnover[m]), xytext=(x[m] + dx, d.turnover[m] + dy), ha=ha,
+                    va="center", fontsize=5.4, color=col, zorder=5,
+                    arrowprops=dict(arrowstyle="-", lw=0.4, color="#999999", shrinkA=0.5, shrinkB=2))
+    ax.set_xlim(-2.4, 4.6); ax.set_ylim(-4, 122)
+    ax.set_xlabel("Change in share of encoding MAGs, log$_2$ (NVNN / with nitrate)", fontsize=6.3, labelpad=1.5)
+    ax.set_ylabel("MAG turnover (%)", fontsize=6.5)
+    ax.tick_params(labelsize=6)
+    ax.spines[["top", "right"]].set_visible(False)
+
+
+def f4_carrier_bars(ax, per, t):
+    """Fig 4F: share of genome coverage held by the carriers of six functions, with nitrate
+    (mean of 7 cultures) and without (mean of 4), split by carrier group; error bar, s.d. of
+    the total across cultures; p, exact Mann-Whitney on the total."""
+    mods = ["M00175", "menaquinone", "M00912", "M00950", "M00597", "M00161"]
+    m = per.groupby(["module", "medium", "group"]).share.mean()
+    tot = per.groupby(["module", "sample", "medium"]).share.sum().reset_index()
+    y, ticks, labs = 0, [], []
+    for mod in mods:
+        for medium, dy in (("replete", 0.2), ("NVNN", -0.2)):
+            left = 0
+            for g, col in CARRIER_COL.items():
+                v = m.get((mod, medium, g), 0)
+                if v > 0:
+                    ax.barh(y + dy, v, left=left, height=0.36, color=col, lw=0)
+                    left += v
+            pts = tot[(tot.module == mod) & (tot.medium == medium)].share
+            ax.errorbar(pts.mean(), y + dy, xerr=pts.std(ddof=1), fmt="none", ecolor="#222222",
+                        elinewidth=0.6, capsize=1.6, capthick=0.6, zorder=4)
+            ax.text(-1.2, y + dy, "+N" if medium == "replete" else "−N", ha="right", va="center",
+                    fontsize=5.2, color="#666666")
+        p = t.loc[mod, "p_share"]
+        ticks.append(y); labs.append(f"{F4_KEY[mod][0]}\n$p$ = {p:.3f}"); y -= 1
+    ax.set_yticks(ticks, labs, fontsize=6.0, linespacing=1.15)
+    ax.tick_params(axis="y", length=0, pad=12)
+    ax.set_xlim(0, 75)
+    ax.set_xlabel("Genome coverage held by the function's carriers (%)", fontsize=6.3, labelpad=1.5)
+    ax.tick_params(axis="x", labelsize=6)
+    ax.spines[["top", "right", "left"]].set_visible(False)
+    short_name = {"Alphaproteobacteria": "\u03b1-Proteobacteria", "Gammaproteobacteria": "\u03b3-Proteobacteria"}
+    hs = [mpatches.Patch(color=c, label=short_name.get(g, g)) for g, c in CARRIER_COL.items()]
+    ax.legend(handles=hs, loc="upper left", bbox_to_anchor=(1.03, 1.02), fontsize=5.0, ncol=1, frameon=False,
+              handlelength=0.9, handleheight=0.8, handletextpad=0.3, labelspacing=0.18, borderaxespad=0)
+
+
 def compose_fig4():
     small_style()
     res, mcov, mcnt, names = med.contrasts("rps16")
     tax = rps16_matrix()
-    W, H = 510, 440
+    # Grid: left column 0-190 (A, C), right column 196-506 (B, D); letters at x = 4 and 196.
+    # C is a compact ordination; D spans the same width as B.
+    W, H = 510, 640
     pg = Page(W, H)
     pg.letter(4, 0, "A")
-    pg.title(104, 0, "Parallel enrichments in three media")
+    pg.title(98, 0, "Parallel enrichments in three media")
     pg.letter(196, 0, "B")
-    pg.title(350, 0, "Nitrate removal selects a distinct set of genera")
+    pg.title(351, 0, "Nitrate removal selects a distinct set of genera")
     genera = f4_genera(pg, 196, 26, 510, 196)
-    pg.letter(4, 234, "C"); pg.title(140, 234, "Function (relative pathway copies)")
-    rc = f4_pcoa(pg.ax(44, 272, 236, 412), C.compositional(mcnt))
+    pg.letter(4, 230, "C"); pg.title(98, 230, "Function (count-based)")
+    rc = f4_pcoa(pg.ax(42, 270, 186, 402), C.compositional(mcnt))
     rt = C.bray_pcoa(tax, media_groups(list(tax.columns)))                       # SI only
     rf = C.bray_pcoa(C.compositional(mcov), media_groups(list(mcov.columns)))   # SI only
     hs = [plt.Line2D([], [], ls="", marker="o", ms=4.5, color=MEDIA[g], mec="#333333", mew=0.4,
                      label=g) for g in ("V", "NV", "NVNN")]
-    pg.fig.legend(handles=hs, loc="upper right", bbox_to_anchor=(236 / W, 1 - 274 / H), ncol=1,
-                  fontsize=6.5, handletextpad=0.1, frameon=False)
-    pg.letter(272, 234, "D")
-    pg.title(392, 234, "Modules separated by nitrate removal")
-    two = f4_two_metrics(pg.ax(318, 254, 500, 412), res, names[["module_name"]])
+    pg.fig.legend(handles=hs, loc="upper right", bbox_to_anchor=(186 / W, 1 - 272 / H), ncol=1,
+                  fontsize=6.2, handletextpad=0.1, frameon=False)
+    pg.letter(196, 230, "D")
+    pg.title(351, 230, "Modules separated by nitrate removal")
+    two = f4_two_metrics(pg.ax(240, 248, 504, 402), res, names[["module_name"]])
+    turn, per = med.carrier_turnover()
+    pg.letter(4, 428, "E"); pg.title(127, 428, "MAG turnover in the absence of nitrate")
+    f4_turnover(pg.ax(40, 448, 250, 600), turn)
+    pg.letter(260, 428, "F"); pg.title(383, 428, "MAGs encoding each function, with and without nitrate")
+    f4_carrier_bars(pg.ax(336, 448, 440, 590), per, turn)
     # pairwise dissimilarities (former panel E) are Supplementary Figure S19
     # schematic without its own title line (drawn above at the common size)
     pg.save(C.OUT / "FIG4.pdf", {"fig4A_media_design": ((0, 16, 190, 200), (0, 14, 211, 219))})
@@ -1653,15 +1863,22 @@ def compose_fig1():
     import taxonomy as tx
     small_style()
     cov, m, t = tx.run_lineage_trajectories()
-    W, H = 510, 378
+    # Two columns. Every data axis has the same box (190 x 146 pt): left column axes end at
+    # the right edge of the schematic (x = 250), right column axes at x = 502.
+    W, H = 510, 396
+    LX, RX, AW = (60, 250), (312, 502), None
+    R1, R2 = (20, 166), (226, 372)
     pg = Page(W, H)
-    pg.letter(272, 0, "B"); pg.title(406, 0, "Population richness")
-    tx.panel_course(pg.ax(312, 18, 456, 166), m, "richness", "RpL19 populations")
-    pg.letter(4, 204, "C"); pg.title(142, 204, "Shannon diversity")
-    tx.panel_course(pg.ax(48, 222, 192, 350), m, "shannon", "Shannon diversity (H)", legend=False)
-    pg.letter(272, 204, "D"); pg.title(406, 204, "Rank abundance by stage")
-    tx.panel_stage_rank(pg.ax(312, 222, 500, 350), cov, m)
-    pg.save(C.OUT / "FIG1.pdf", {"fig1A_sampling": (0, 0, 262, 196)})
+    pg.letter(272, 0, "B"); pg.title(sum(RX) / 2, 0, "Population richness")
+    tx.panel_course(pg.ax(RX[0], R1[0], RX[1], R1[1]), m, "richness", "RpL19 populations", inside=True)
+    pg.letter(4, 206, "C"); pg.title(sum(LX) / 2, 206, "Shannon diversity")
+    tx.panel_course(pg.ax(LX[0], R2[0], LX[1], R2[1]), m, "shannon", "Shannon diversity (H)", legend=False,
+                     inside=True)
+    pg.letter(272, 206, "D"); pg.title(sum(RX) / 2, 206, "Rank abundance by stage")
+    tx.panel_stage_rank(pg.ax(RX[0], R2[0], RX[1], R2[1]), cov, m)
+    # the schematic carries its own "A" (12 pt, off the grid): mask it, redraw at (4, 0)
+    pg.save(C.OUT / "FIG1.pdf", {"fig1A_sampling": (0, 4, 262, 200)},
+            masks=[(3, 4, 16, 18)], letters=[(4, 0, "A")])
     return t
 
 

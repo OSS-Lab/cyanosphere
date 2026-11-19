@@ -98,16 +98,17 @@ def write_table2(t: pd.DataFrame) -> None:
         for m in idx:
             r = t.loc[m]
 
-            def cell(v, q, sep):
+            def cell(v, p, q, sep):
                 if pd.isna(v):
                     return "--", "--", "--"
                 s = f"{v:.2f}"
                 qs = f"{q:.3f}"
+                ps = f"{p:.4f}" + ("$^{*}$" if bool(sep) else "")
                 if q < C.FDR and abs(v) > C.MIN_L2FC:
                     s, qs = rf"\textbf{{{s}}}", rf"\textbf{{{qs}}}"
-                return s, qs, ("yes" if bool(sep) else "--")
-            a1, a2, a3 = cell(r.nitrate_cov_l2fc, r.nitrate_cov_padj, r.nitrate_cov_sep)
-            b1, b2, b3 = cell(r.nitrate_cnt_l2fc, r.nitrate_cnt_padj, r.nitrate_cnt_sep)
+                return s, ps, qs
+            a1, a2, a3 = cell(r.nitrate_cov_l2fc, r.nitrate_cov_p, r.nitrate_cov_padj, r.nitrate_cov_sep)
+            b1, b2, b3 = cell(r.nitrate_cnt_l2fc, r.nitrate_cnt_p, r.nitrate_cnt_padj, r.nitrate_cnt_sep)
             raw = str(r.module_name)
             if len(raw) > 44:
                 raw = raw[:42].rsplit(" ", 1)[0].rstrip(",") + " ..."
@@ -127,24 +128,26 @@ between V and NV on either metric. Fold changes use a per-module half-minimum
 pseudocount; $q$ is the Benjamini--Hochberg adjustment of a two-sided exact
 Wilcoxon rank-sum test (all 715 group assignments enumerated) across the modules
 tested on that metric (217 coverage-based, 182 count-based; count-based metric
-normalised by RpS16 populations). Bold marks $q<0.05$ with $|\log_2\mathrm{FC}|>0.5$.
-``Sep.'' marks modules for which every nitrate-free replicate lies outside the range
-of every nitrate-replete replicate. Rows are the modules significant or completely
-separated on either metric, ordered by count-based fold change. The final column
-gives how the same module behaved across the eight long-term enrichments relative
-to the reservoir; the lower block lists the remaining modules that were increased on
-the count-based metric alone in those enrichments.}
+normalised by RpS16 populations); $p$ is the unadjusted exact $p$. Bold marks $q<0.05$
+with $|\log_2\mathrm{FC}|>0.5$. An asterisk marks complete separation, every nitrate-free
+replicate lying outside the range of every nitrate-replete replicate ($p=0.0028$, or 0.0014
+where the nitrate-replete values are tied). Rows are the modules significant or completely
+separated on either metric, ordered by count-based fold change. The final column gives
+how the same module behaved in the long-term enrichments relative to the reservoir
+(Table~1). The lower block shows, for comparison, the remaining modules that were
+increased on the count-based metric alone in the long-term enrichments, none of which
+responded to nitrate withdrawal.}
 \label{tab:media_two_metric}
 \footnotesize
-\begin{tabular}{@{}llrrcrrcl@{}}
+\begin{tabular}{@{}llrrrrrrl@{}}
 \toprule
- &  & \multicolumn{3}{c}{\textbf{Coverage-based}} & \multicolumn{3}{c}{\textbf{Count-based}} & \textbf{Enrichment} \\
+ &  & \multicolumn{3}{c}{\textbf{Coverage-based}} & \multicolumn{3}{c}{\textbf{Count-based}} & \textbf{Long-term} \\
 \cmidrule(l){3-5}\cmidrule(l){6-8}
-\textbf{Module} & \textbf{Module name} & \textbf{log\textsubscript{2}FC} & \textbf{$q$} & \textbf{Sep.} & \textbf{log\textsubscript{2}FC} & \textbf{$q$} & \textbf{Sep.} & \textbf{class} \\
+\textbf{Module} & \textbf{Module name} & \textbf{log\textsubscript{2}FC} & \textbf{$p$} & \textbf{$q$} & \textbf{log\textsubscript{2}FC} & \textbf{$p$} & \textbf{$q$} & \textbf{class} \\
 \midrule
 """ + "\n".join(block(responders.index)) + r"""
 \midrule
-\multicolumn{9}{@{}l}{\emph{Other modules increased on the count-based metric alone in the long-term enrichments}} \\
+\multicolumn{9}{@{}l}{\emph{For comparison: other modules increased on the count-based metric alone in the long-term enrichments}} \\
 """ + "\n".join(block(community)) + r"""
 \bottomrule
 \end{tabular}
@@ -926,6 +929,90 @@ def vitamin_table(min_share: float = 2.0) -> pd.DataFrame:
     out = out.sort_values(["phylum", "% coverage V"], ascending=[True, False])
     out.to_csv(C.OUT / "media_vitamin_pathways.csv")
     return out
+
+
+# ---------------------------------------------------------------------------------------
+# Carrier turnover (Fig 4E-F): who carries each function with and without nitrate.
+# On the shared genome set (pipeline/09), P10, the three cultures in which few reads map
+# (V_P10_R3, NV_P10_R2, NV_P10_R4: plastid- or eukaryote-dominated) excluded.
+#   encoder share: % of mapped-genome coverage in genomes encoding the module (pathwise
+#                  >= C.ENCODING, detected at >= C.MAG_DETECT)
+#   turnover:      % of the NVNN encoder share held by genomes detected in no
+#                  nitrate-replete culture (100: carried only by newcomers)
+#   baseline:      the same quantity for all genomes (the community as a whole)
+# Exact two-sided Mann-Whitney, NVNN (4) against replete (7); floor p = 2/330 = 0.006.
+LOW_MAPPING = ("V_P10_R3", "NV_P10_R2", "NV_P10_R4")
+MENAQUINONE = ("M00116", "M00930", "M00931")          # classical and futalosine routes
+
+
+def carrier_groups(index) -> pd.Series:
+    """Carrier group of each genome for Fig 4F: the diazotroph, other cyanobacteria,
+    Kapabacteria, other Bacteroidota, then by class/phylum."""
+    q = pd.read_csv(C.DATA / "media_mag_quality.csv", index_col=0)
+    mq = pd.read_csv(C.DATA / "mag_quality.tsv", sep="\t", index_col=0)
+    genus = pd.concat([q.t_genus, mq.genus]).reindex(index)
+    klass = pd.concat([q.t_class, mq["class"]]).reindex(index)
+    phyl = pd.concat([q.t_phylum, mq.phylum]).reindex(index)
+    g = pd.Series("Other bacteria", index=index)
+    g[phyl == "Acidobacteriota"] = "Acidobacteriota"
+    g[klass == "Gammaproteobacteria"] = "Gammaproteobacteria"
+    g[klass == "Alphaproteobacteria"] = "Alphaproteobacteria"
+    g[phyl == "Bacteroidota"] = "Other Bacteroidota"
+    g[klass == "Kapabacteria"] = "Kapabacteria"
+    g[phyl == C.CYANO_PHYLUM] = "Other cyanobacteria"
+    g[genus == "Calothrix"] = "Calothrix"
+    return g
+
+
+def carrier_turnover():
+    """Per module: encoder share (replete, NVNN), detected encoding genomes, turnover and
+    exact p; per carrier group: encoder share, for the modules of Fig 4F.
+        outputs/media_carrier_turnover.csv, outputs/media_carrier_groups.csv"""
+    from scipy.stats import mannwhitneyu
+    cov, enc, _, _ = shared_reference()
+    rep = [s for s in cov.columns if s.startswith(("V_P10", "NV_P10")) and s not in LOW_MAPPING]
+    nv = list(C.MEDIA_NVNN)
+    x = cov[rep + nv].where(cov[rep + nv] >= C.MAG_DETECT, 0)
+    rel = 100 * x / x.sum()
+    new = x[rep].max(axis=1) < C.MAG_DETECT
+    E = enc.fillna(False).astype(bool)
+    E.loc["menaquinone"] = E.reindex(list(MENAQUINONE)).any()
+    baseline = rel.loc[new, nv].sum()
+    names = pd.read_csv(C.DATA / "kegg_modules_media.csv", usecols=["module", "module_name"]) \
+        .drop_duplicates("module").set_index("module").module_name if \
+        "module_name" in pd.read_csv(C.DATA / "kegg_modules_media.csv", nrows=1).columns else pd.Series(dtype=str)
+    rows = []
+    for m in E.index:
+        g = E.columns[E.loc[m].values]
+        if not len(g):
+            continue
+        sh = rel.loc[g].sum()
+        if max(sh[rep].mean(), sh[nv].mean()) < 1:
+            continue
+        ncar = (x.loc[g] > 0).sum()
+        turn = 100 * rel.loc[g[new.reindex(g).values], nv].sum() / sh[nv].where(sh[nv] > 0)
+        rows.append(dict(module=m, name=names.get(m, "menaquinone (any route)" if m == "menaquinone" else m),
+                         share_replete=sh[rep].mean(), share_nvnn=sh[nv].mean(),
+                         p_share=mannwhitneyu(sh[nv], sh[rep], method="exact").pvalue,
+                         carriers_replete=ncar[rep].mean(), carriers_nvnn=ncar[nv].mean(),
+                         p_carriers=mannwhitneyu(ncar[nv], ncar[rep], method="exact").pvalue,
+                         turnover=turn.mean()))
+    t = pd.DataFrame(rows).set_index("module")
+    t.attrs["baseline"] = float(baseline.mean())
+    t.attrs["baseline_range"] = (float(baseline.min()), float(baseline.max()))
+    t.round(4).to_csv(C.OUT / "media_carrier_turnover.csv")
+    grp = carrier_groups(rel.index)
+    per = []
+    for m in ("M00175", "menaquinone", "M00912", "M00950", "M00597", "M00161"):
+        g = E.columns[E.loc[m].values]
+        for smp in rep + nv:
+            s = rel.loc[g, smp].groupby(grp.reindex(g)).sum()
+            for k, v in s.items():
+                per.append(dict(module=m, sample=smp, medium="NVNN" if smp in nv else "replete",
+                                group=k, share=v))
+    per = pd.DataFrame(per)
+    per.to_csv(C.OUT / "media_carrier_groups.csv", index=False)
+    return t, per
 
 
 def main() -> None:

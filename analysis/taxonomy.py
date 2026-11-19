@@ -877,7 +877,7 @@ def sample_metrics(cov: pd.DataFrame) -> pd.DataFrame:
     return m
 
 
-def panel_course(ax, m, col, ylabel, legend=True):
+def panel_course(ax, m, col, ylabel, legend=True, inside=False):
     """Source box | every enrichment sample at its own passage on a linear axis (P0 to
     P12), joined by lineage; end-points filled dark, earlier passages pale. p, end-points
     vs source, two-sided Mann-Whitney."""
@@ -907,10 +907,12 @@ def panel_course(ax, m, col, ylabel, legend=True):
                                   color=ENRICH_DARK, mec="white", mew=0.3,
                                   label=f"{lin} (P{points[-1][1]})"))
     p = mannwhitneyu(src, end, alternative="two-sided").pvalue
-    ax.text(0.99, 0.99, f"End-points vs source\n$p$ = {p:.1e}", transform=ax.transAxes,
-            ha="right", va="top", fontsize=5.8, color="#444444", linespacing=1.15)
+    # with the legend inside (top right), the test goes to the top left of the passage band
+    ax.text(0.30 if inside else 0.99, 0.99, f"End-points vs source\n$p$ = {p:.1e}",
+            transform=ax.transAxes, ha="left" if inside else "right", va="top", fontsize=5.8,
+            color="#444444", linespacing=1.15)
     lo, hi = ax.get_ylim()
-    ax.set_ylim(lo, hi + 0.08 * (hi - lo))
+    ax.set_ylim(lo, hi + (0.16 if inside else 0.08) * (hi - lo))
     ticks = [0, 3, 6, 12]
     ax.set_xticks([X_SOURCE, *[passage_x(t) for t in ticks]],
                   ["Source", *[f"P{t}" for t in ticks]])
@@ -921,7 +923,11 @@ def panel_course(ax, m, col, ylabel, legend=True):
     ax.set_xlabel("Enrichment passage", fontsize=6.3, labelpad=1.5)
     ax.set_ylabel(ylabel)
     ax.spines[["top", "right"]].set_visible(False)
-    if legend:
+    if legend and inside:
+        ax.legend(handles=handles, loc="upper right", ncol=2, fontsize=5.2, title="End-point",
+                  title_fontsize=5.4, handletextpad=0.1, labelspacing=0.3, columnspacing=0.6,
+                  borderaxespad=0.2, frameon=False)
+    elif legend:
         ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=5.4,
                   title="End-point", title_fontsize=5.6, handletextpad=0.2, labelspacing=0.35,
                   borderaxespad=0, frameon=False)
@@ -935,7 +941,7 @@ def panel_stage_rank(ax, cov, m, top=60):
               ("P0", m.index[m.passage == 0].tolist(), "#b4dfc6"),
               ("P3", m.index[(m.passage == 3) & ~m.index.isin(C.ENRICHMENT)].tolist(), "#6fbf9b"),
               ("End-points", C.ENRICHMENT, ENRICH_DARK)]
-    ends = []
+    ends, curves = [], []
     for name, members, col in stages:
         A = []
         for s in members:
@@ -947,15 +953,23 @@ def panel_stage_rank(ax, cov, m, top=60):
                 ax.plot(range(1, top + 1), a, color=col, alpha=0.18, lw=0.5)
         ax.plot(range(1, top + 1), A.mean(0), color=col, lw=1.6)
         ends.append((top, A.mean(0)[-1], f"{name} ($n$ = {len(A)})"))
+        curves.append(A.mean(0))
     ax.set_yscale("log")
-    ax.set_xlim(-0.5, top * 1.5)
+    ax.set_xlim(-0.5, top + 1)
     ax.set_xticks([1, 20, 40, 60])
-    ax.spines["bottom"].set_bounds(1, top)
     ax.set_yticks([0.01, 0.1, 1, 10, 100], ["0.01", "0.1", "1", "10", "100"])
     ax.set_xlabel("Population rank")
     ax.set_ylabel("Relative coverage (%)")
-    from figures import label_column
-    label_column(ax, ends, top + 1.5, "left", fontsize=6.0, min_gap=6.5)
+    # labels in the empty upper right, stacked in curve order; dotted leaders nest without
+    # crossing (top label to the leftmost attachment point)
+    for i, (x, y, text) in enumerate(ends):
+        r = 22 + 5 * i
+        ax.annotate(text, xy=(r, curves[i][r - 1]), xycoords="data",
+                    xytext=(0.70, 0.93 - 0.08 * i), textcoords="axes fraction", ha="left",
+                    va="center", fontsize=6.0,
+                    color=[0.6 * c for c in __import__("matplotlib.colors").colors.to_rgb(stages[i][2])],   # darker text, legible
+                    arrowprops=dict(arrowstyle="-", ls=(0, (1, 1.5)), lw=0.6, color=stages[i][2],
+                                    shrinkA=1, shrinkB=1.5, relpos=(0, 0.5)))
     ax.spines[["top", "right"]].set_visible(False)
 
 

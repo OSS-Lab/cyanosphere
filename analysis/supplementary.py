@@ -935,45 +935,86 @@ def media_category_partition_figure():
 
 
 def media_pairwise_dissimilarity():
-    """S19 (former Fig 4E): Bray-Curtis dissimilarity between every pair of P10 media
-    cultures for composition (RpS16) and function (both metrics, relative), within each
-    medium and between media, with the PERMANOVA R2 of the medium."""
+    """Supplementary Figure S17: similarity (1 - Bray-Curtis) between every pair of P10 media
+    cultures, for composition (RpS16) and function (both metrics, each sample divided by its
+    total), within each medium and between media, drawn as horizontal pair strips like
+    Fig 2C and 3B. Title line: PERMANOVA R2 of the medium. Brackets (right): two-sided
+    permutation test of the group labels (C.pairwise_group_test), BH-adjusted within each
+    set; the pairs share samples, so a rank-sum test on them would be anticonservative."""
     import matplotlib.pyplot as plt
     import media as med
-    from figures import f4_convergence, rps16_matrix, small_style
+    from scipy.spatial.distance import pdist, squareform
+    from figures import rps16_matrix, small_style, media_groups, MEDIA, similarity_ticks, GRID
     small_style()
     _, mcov, mcnt, _ = med.contrasts("rps16")
-    fig, ax = plt.subplots(figsize=(7.2, 3.8))
-    conv, stats, tests = f4_convergence(ax, rps16_matrix(), mcov, mcnt)
-    fig.subplots_adjust(left=0.09, right=0.99, top=0.65, bottom=0.12)
+    sets = [("Composition (RpS16)", rps16_matrix()), ("Function, coverage-based", C.compositional(mcov)),
+            ("Function, count-based", C.compositional(mcnt))]
+    kinds = [("V", "within V"), ("NV", "within NV"), ("NVNN", "within NVNN"), ("between", "between media")]
+    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.3), sharey=True)
+    rng = np.random.default_rng(3)
+    rows, stats, tests = [], [], []
+    for ax, (lab, m) in zip(axes, sets):
+        g = media_groups(list(m.columns))
+        cols = sum(g.values(), [])
+        D = pd.DataFrame(squareform(pdist(m[cols].T.values, "braycurtis")), index=cols, columns=cols)
+        of = {s_: k for k, v in g.items() for s_ in v}
+        d = pd.DataFrame([dict(kind=of[a] if of[a] == of[b] else "between", d=1 - D.loc[a, b])
+                          for i, a in enumerate(cols) for b in cols[i + 1:]])
+        r = C.bray_pcoa(m, g)
+        n, k = len(cols), len(g)
+        R2 = r["F"] * (k - 1) / (r["F"] * (k - 1) + (n - k))
+        t = C.pairwise_group_test(1 - D, g)
+        t.insert(0, "set", lab)
+        tests.append(t); stats.append((lab, R2, r["p"]))
+        ax.grid(axis="x", color=GRID, lw=0.5, zorder=0)
+        for j, (kind, _) in enumerate(kinds):
+            y = len(kinds) - 1 - j
+            v = d[d.kind == kind].d
+            col = MEDIA.get(kind, "#8c8c8c")
+            q1, q3 = np.percentile(v, [25, 75])
+            ax.plot([q1, q3], [y, y], color=col, lw=4, alpha=0.3, solid_capstyle="butt", zorder=2)
+            ax.scatter(v, y + rng.uniform(-0.12, 0.12, len(v)), s=6, color=col, lw=0, zorder=3)
+            ax.plot([v.median()] * 2, [y - 0.22, y + 0.22], color="#222222", lw=1.0, zorder=4)
+            rows.append(dict(set=lab, kind=kind, median=round(float(v.median()), 3)))
+        # brackets to the right, nested by span
+        ypos = {kind: len(kinds) - 1 - j for j, (kind, _) in enumerate(kinds)}
+        comps = sorted([("V", "NV"), ("NV", "NVNN"), ("NVNN", "between"), ("V", "NVNN"), ("NV", "between"),
+                        ("V", "between")], key=lambda ab: abs(ypos[ab[0]] - ypos[ab[1]]))
+        tt = t.set_index(["a", "b"])
+        x = 1.04
+        for a, b in comps:
+            row = tt.loc[(a, b)] if (a, b) in tt.index else (tt.loc[(b, a)] if (b, a) in tt.index else None)
+            if row is None:
+                continue
+            sig = float(row["q"]) < 0.05
+            if not sig:                       # only significant pairs drawn; caption states the rest
+                continue
+            ya, yb = ypos[a], ypos[b]
+            ax.plot([x - 0.012, x, x, x - 0.012], [ya, ya, yb, yb], clip_on=False, lw=0.6 if sig else 0.45,
+                    color="#444444" if sig else "#bbbbbb")
+            ax.text(x + 0.008, (ya + yb) / 2, C.stars(float(row["q"])), ha="left", va="center", clip_on=False,
+                    fontsize=6.4 if sig else 4.8, color="#222222" if sig else "#999999", rotation=0)
+            x += 0.075
+        ptxt = f"$p$ = {r['p']:.3f}" if r["p"] >= 0.001 else "$p$ < 0.001"
+        ax.set_title(f"{lab}\n" + rf"$R^2$ = {R2:.2f}, {ptxt}", fontsize=6.6, pad=4)
+        ax.set_xlim(0, 1)
+        similarity_ticks(ax)
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.set_yticks(range(len(kinds))[::-1], [k_[1] for k_ in kinds], fontsize=6)
+        for t_, (kind, _) in zip(ax.get_yticklabels(), kinds):
+            t_.set_color(MEDIA.get(kind, "#444444"))
+        ax.tick_params(axis="y", length=0)
+    axes[1].set_xlabel("Similarity of two cultures (1 \u2212 Bray\u2013Curtis)", fontsize=6.5)
+    fig.subplots_adjust(left=0.11, right=0.93, top=0.8, bottom=0.18, wspace=0.55)
     C.polish(fig)
     fig.savefig(C.OUT / "si" / "S_media_pairwise.pdf")
     fig.savefig(C.OUT / "si" / "S_media_pairwise.png", dpi=220)
     plt.close(fig)
+    conv = pd.DataFrame(rows).pivot(index="set", columns="kind", values="median")
+    tests = pd.concat(tests, ignore_index=True)
     conv.to_csv(C.OUT / "si" / "S_media_pairwise.csv")
     tests.to_csv(C.OUT / "si" / "S_media_pairwise_tests.csv", index=False)
     return conv, stats, tests
-
-
-# ============================================================================
-# Convergence under every measure (SI; replaces the 24-panel ordination grid)
-# ----------------------------------------------------------------------------
-# Convergence is read as the similarity of replicate enrichments to one another,
-# against the similarity of reservoir samples to one another (Fig 2C), not as the
-# distance of the enrichments from the reservoir. Panel A repeats Fig 2C under three
-# dissimilarities that weight populations differently (Bray-Curtis: abundance;
-# Hellinger: square-root, damps the dominants; Jaccard: presence at >= 0.1%, no
-# abundance), with the matching UniFrac on the marker tree (weighted with
-# Bray-Curtis, unweighted with Jaccard), and with RpS16 in place of RpL19; panel B
-# does the same for function. NMDS was tried and is degenerate on these data (stress
-# ~0, each group collapsed to a point) because nearly every reservoir-enrichment
-# distance exceeds every within-group distance, so it is not shown.
-#     outputs/si/S_convergence_robustness.{pdf,png,csv}
-#     outputs/si/S_ordination_robustness_table.tex
-# ============================================================================
-CONV_LEVELS = ["phylum", "class", "order", "family", "genus", "species", "population"]
-DETECT = 0.001
-
 
 def _rps16_level_tables() -> tuple[dict, pd.DataFrame]:
     e = pd.read_csv(C.DATA / "ecophylo_coverage.csv")

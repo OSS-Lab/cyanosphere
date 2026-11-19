@@ -158,6 +158,76 @@ def division_of_labour(detect: float = C.MAG_DETECT) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def carrier_patterns(min_capture: float = 25, min_encoded: int = 4):
+    """Fig 3F: who carries each function across enrichments (MAGs), and whether a community
+    retains a function its cyanobacteria do not encode (contigs).
+
+    Uses the enrichments whose detected MAGs capture >= `min_capture` % of the cyanobacterial
+    RpL19 coverage. A module is present in a community at stepwise completeness >= 0.75 on the
+    contigs (as for the metrics), independent of MAGs; a MAG encodes it at pathwise
+    completeness >= ENCODING and is detected at coverage >= MAG_DETECT.
+
+    retention: for modules encoded by cyanobacterial MAGs in some of these enrichments but not
+        in others, community presence when a detected cyanobacterial MAG encodes the module
+        against when none does (Fisher's exact test), and how often a heterotrophic MAG
+        encodes it in the latter case.
+    patterns: for modules present in all of these enrichments and encoded by detected MAGs in
+        >= `min_encoded`, the cyanobacterial share of encoding-MAG coverage per enrichment,
+        summarised as cyanobacterial everywhere (all >= 90%), heterotrophic everywhere (all
+        <= 10%), switching (majority cyanobacterial in some, heterotrophic in others) or shared.
+        outputs/carrier_patterns_enrichments.csv, outputs/carrier_retention.csv"""
+    from scipy.stats import fisher_exact
+    mc = pd.read_csv(C.DATA / "mag_module_pathwise_completeness.tsv", sep="\t").set_index("module")
+    cov = pd.read_csv(C.DATA / "mag_sample_coverage.tsv", sep="\t").set_index("MAG_name")
+    phylum = pd.read_csv(C.DATA / "mag_quality.tsv", sep="\t").set_index("MAG_name").phylum
+    mags = [g for g in mc.columns if g in cov.index]
+    cyano = {g for g in mags if phylum.get(g) == C.CYANO_PHYLUM}
+    rep = C.mag_representation()
+    E = [s for s in C.ENRICHMENT if rep[s] >= min_capture]
+    k = pd.read_csv(C.DATA / "kegg_modules_enrichments.csv")
+    comm = k.pivot_table(index="module", columns="genome_name", values="stepwise_module_completeness") >= 0.75
+    enc = mc[mags] >= C.ENCODING
+    det = cov.loc[mags, E] >= C.MAG_DETECT
+    rows = []
+    for m in mc.index:
+        for s in E:
+            d = det[s]
+            rows.append(dict(module=m, sample=s,
+                             cyano=bool((enc.loc[m] & d & d.index.isin(cyano)).any()),
+                             het=bool((enc.loc[m] & d & ~d.index.isin(cyano)).any()),
+                             community=bool(comm.loc[m, s]) if m in comm.index else False))
+    r = pd.DataFrame(rows)
+    variable = r.groupby("module").cyano.agg(lambda x: 0 < x.sum() < len(x))
+    v = r[r.module.isin(variable[variable].index)]
+    ct = pd.crosstab(v.cyano, v.community).reindex(index=[True, False], columns=[True, False], fill_value=0)
+    retention = dict(n_modules=int(variable.sum()), enrichments=E,
+                     retained_if_encoded=float(v[v.cyano].community.mean()), n_encoded=int(v.cyano.sum()),
+                     retained_if_lacking=float(v[~v.cyano].community.mean()), n_lacking=int((~v.cyano).sum()),
+                     het_encodes_if_lacking=float(v[~v.cyano].het.mean()),
+                     p=float(fisher_exact(ct.values).pvalue))
+    pd.Series(retention).to_csv(C.OUT / "carrier_retention.csv")
+    cls = two_metric("rpl19")[0].niche_class
+    out = []
+    for m in [m for m in comm.index if m in mc.index and comm.loc[m, E].all()]:
+        sh = []
+        for s in E:
+            g = [x for x in mags if det.loc[x, s] and enc.loc[m, x]]
+            c = cov.loc[[x for x in g if x in cyano], s].sum()
+            h = cov.loc[[x for x in g if x not in cyano], s].sum()
+            if c + h:
+                sh.append(100 * c / (c + h))
+        sh = pd.Series(sh, dtype=float)
+        if len(sh) < min_encoded:
+            continue
+        pat = ("cyanobacterial everywhere" if (sh >= 90).all() else
+               "heterotrophic everywhere" if (sh <= 10).all() else
+               "switching" if ((sh >= 50).any() and (sh < 50).any()) else "shared")
+        out.append(dict(module=m, niche_class=cls.get(m, "neither"), pattern=pat, n_enrichments=len(sh)))
+    pat = pd.DataFrame(out).set_index("module")
+    pat.to_csv(C.OUT / "carrier_patterns_enrichments.csv")
+    return retention, pat
+
+
 # ---------------------------------------------------------------- the figure
 def panel_B(ax, cov_m):
     samples = [s for s in C.ENRICHMENT + C.SOURCE if s in cov_m.columns]
