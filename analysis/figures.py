@@ -1750,9 +1750,14 @@ CARRIER_COL = {"Calothrix": "#1f6f38", "Other cyanobacteria": "#8fd19e", "Kapaba
 
 def f4_turnover(ax, t):
     """Fig 4E: change in the share of genome coverage held by a function's carriers (x)
-    against carrier turnover (y), one point per module; dashed line, turnover of the
+    against MAG turnover (y), one point per module; dashed line, turnover of the
     community as a whole. Above it: functions taken over by taxa absent with nitrate;
-    below: functions kept by carriers present in both media."""
+    below: functions kept by carriers present in both media.
+
+    The labelled modules carry a vertical bar giving the range across the four NVNN
+    communities, because the mean hides real structure: nitrogen fixation and menaquinone
+    are 100% in every community (no bar), while the photosystems run from 17.7% to 100%
+    and so their mean of 40% describes none of the four."""
     d = t.dropna(subset=["turnover"])
     d = d[d.share_nvnn >= 2]
     x = np.log2((d.share_nvnn + 0.5) / (d.share_replete + 0.5))
@@ -1760,6 +1765,10 @@ def f4_turnover(ax, t):
     ax.axhspan(blo, bhi, color="#eeeeee", lw=0, zorder=0)
     ax.axhline(base, color="#777777", lw=0.7, ls="--", zorder=1)
     ax.axvline(0, color="#bbbbbb", lw=0.6, zorder=1)
+    # Name the dashed line on the panel. It is the null, not a threshold, and a reader who
+    # cannot see what it is has no way to judge any point's height against it.
+    ax.annotate(f"whole community, {base:.0f}%", xy=(4.5, base), xytext=(4.5, base + 3),
+                ha="right", va="bottom", fontsize=5.2, color="#777777", zorder=5)
     key = [m for m in F4_KEY if m in d.index]
     rest = d.index.difference(key)
     ax.scatter(x[rest], d.turnover[rest], s=6, color="#c4c4c4", lw=0, zorder=2)
@@ -1768,8 +1777,26 @@ def f4_turnover(ax, t):
            "M00950": (-0.3, 8, "right"), "M00119": (-0.35, 9, "right"), "M00597": (0.3, -9, "left"),
            "M00161": (0.3, -8, "left"), "M00165": (0.3, 7, "left"), "M00145": (0.3, 3, "left"),
            "M00156": (0.3, 7, "left")}
+    # Biotin, the Calvin cycle and the photosystems sit within 0.1 of each other on x, so their
+    # range bars would be drawn on top of one another. Nudge bars that share an x bin apart; the
+    # marker itself stays at the true position, only the bar moves.
+    bar_dx, bins = {}, {}
+    for m in key:
+        if d.turnover_hi.get(m, 0) - d.turnover_lo.get(m, 0) > 1:
+            bins.setdefault(round(float(x[m]) / 0.3), []).append(m)
+    for ms in bins.values():
+        for i, m in enumerate(sorted(ms)):
+            bar_dx[m] = (i - (len(ms) - 1) / 2) * 0.11
+
     for m in key:
         lab, col = F4_KEY[m]
+        if {"turnover_lo", "turnover_hi"} <= set(d.columns):
+            lo, hi = d.turnover_lo[m], d.turnover_hi[m]
+            if hi - lo > 1:          # a flat 100% needs no bar, and drawing one implies spread
+                bx = x[m] + bar_dx.get(m, 0.0)
+                ax.vlines(bx, lo, hi, color=col, lw=0.9, alpha=0.65, zorder=3)
+                for y in (lo, hi):   # caps, so the extent is unambiguous at this point size
+                    ax.hlines(y, bx - 0.06, bx + 0.06, color=col, lw=0.9, alpha=0.65, zorder=3)
         ax.scatter(x[m], d.turnover[m], s=22, color=col, edgecolor="#333333", lw=0.4, zorder=4)
         dx, dy, ha = off.get(m, (0.3, 6, "left"))
         ax.annotate(lab, xy=(x[m], d.turnover[m]), xytext=(x[m] + dx, d.turnover[m] + dy), ha=ha,

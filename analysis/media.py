@@ -996,7 +996,14 @@ def carrier_turnover():
                          p_share=mannwhitneyu(sh[nv], sh[rep], method="exact").pvalue,
                          carriers_replete=ncar[rep].mean(), carriers_nvnn=ncar[nv].mean(),
                          p_carriers=mannwhitneyu(ncar[nv], ncar[rep], method="exact").pvalue,
-                         turnover=turn.mean()))
+                         turnover=turn.mean(),
+                         # Turnover is a ratio computed per community and then averaged, and for
+                         # some modules it is bimodal rather than scattered about its mean: the
+                         # photosystems run 17.7-100% because Cyanobium, which carries most of
+                         # the photosystem coverage in NVNN_P10_R1, R2 and R4, is undetected in
+                         # R3, leaving Calothrix as the only oxygenic phototroph there. The mean
+                         # alone therefore describes no single community, so keep the range.
+                         turnover_lo=turn.min(), turnover_hi=turn.max()))
     t = pd.DataFrame(rows).set_index("module")
     t.attrs["baseline"] = float(baseline.mean())
     t.attrs["baseline_range"] = (float(baseline.min()), float(baseline.max()))
