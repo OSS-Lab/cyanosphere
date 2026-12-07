@@ -49,7 +49,7 @@ SHORT = {
     "M00112": "Tocopherol biosynthesis", "M00932": "Phylloquinone biosynthesis",
     "M00615": "Nitrate assimilation", "M00531": "Assimilatory nitrate reduction",
     "M00529": "Denitrification", "M00530": "Dissimilatory nitrate reduction",
-    "M00899": "Thiamine salvage", "M00122": "Cobalamin biosynthesis (aerobic)",
+    "M00899": "Thiamine salvage", "M00122": "Cobalamin biosynthesis, final steps (cobyrinate a,c-diamide to cobalamin)",
     "M00924": "Cobalamin biosynthesis (anaerobic)", "M00123": "Biotin biosynthesis",
     "M00118": "Glutathione biosynthesis", "M00970": "Proline degradation",
     "M00597": "Anoxygenic photosystem II", "M00156": "Cytochrome c oxidase (cbb3)",

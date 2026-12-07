@@ -519,19 +519,25 @@ PHOTO = {"M00161", "M00163", "M00597", "M00598", "M00162"}
 NITRO = {"M00175", "M00531", "M00530", "M00529", "M00528", "M00804", "M00973", "M00615"}
 GREEN, MAGENTA = "#3fa34d", "#d16bd6"
 
-# Fig 3E rows, as in the caption: 12 modules in four groups. Menaquinone (M00116) is left
+# Fig 3E rows: 11 modules in four groups. Menaquinone (M00116) is left
 # out: it rose on the coverage-based metric only and fell on the count-based metric.
 E3_GROUPS = [
     ("Photo-\nsynthesis", [("M00161", "Photosystem II"), ("M00163", "Photosystem I"),
                            ("M00597", "Anoxygenic photosystem II")]),
+    # Assimilatory nitrate reduction (M00531) removed 30 Nov 2026: KOfam does not call NarB (K00367)
+    # in the Cyanobiaceae and JAAUUE01 MAGs, although BLASTP finds a full-length NarB in each, so the
+    # row showed cyanobacteria-dominated communities as reducing nitrate through heterotrophs.
     ("Nitrate\nmetabolism", [("M00529", "Denitrification"),
-                             ("M00531", "Assimilatory nitrate reduction"),
                              ("M00615", "Nitrate assimilation")]),
-    ("Vitamins and\nco-factors", [("M00122", "Cobalamin biosynthesis"),
+    # added 4 Dec 2026 (with panel F dropped): two of the six count-based-only modules, which the
+    # Discussion states are carried by heterotrophs wherever a MAG encodes them
+    ("Oxygen\nrespiration", [("M00156", "Cytochrome $cbb_3$ oxidase"),
+                              ("M00417", "Cytochrome $o$ oxidase")]),
+    ("Vitamins and\nco-factors", [("M00122", "Cobalamin, final steps"),
                                   ("M00123", "Biotin biosynthesis"),
                                   ("M00899", "Thiamine salvage pathway")]),
     ("Amino acid\nmetabolism", [("M00118", "Glutathione biosynthesis"),
-                                ("M00133", "Polyamine biosynthesis"),
+                                ("M00133", "Polyamine (via arginine)"),
                                 ("M00970", "Proline degradation")]),
 ]
 
@@ -738,8 +744,11 @@ def f3_two_metrics(ax, t):
              ("Trehalose biosynthesis", ["M00565"], (2.25, 4.47), "right"),
              ("Nitrate assimilation\nand reduction", ["M00615", "M00531"], (1.95, 3.95), "right"),
              ("Denitrification", ["M00529"], (0.95, 3.4), "right"),
-             ("PSI, PSII, cyt. b$_6$f", ["M00163", "M00161", "M00162"], (5.45, 1.2), "right"),
-             ("Nitrogen fixation", ["M00175"], (5.45, 2.6), "right")]
+             ("PSI, PSII, cyt. b$_6$f", ["M00163", "M00161", "M00162"], (5.45, 1.2), "right")]
+    # Nitrogen fixation (M00175) is not labelled (removed 25 Nov 2026): it is in the "neither"
+    # class here (q = 0.23 coverage, 0.11 count; complete on the contigs of 5 of 8 enrichments,
+    # from non-heterocystous filamentous MAGs), and a label in a panel of selected functions
+    # read as a claim that it was selected.
     for lab, mods, (tx, ty), ha in place:
         mods = [m for m in mods if m in d.index]
         if not mods:
@@ -793,7 +802,7 @@ def f3_partition(page, x0, y0, x1, y1, t, cbar_x=None):
                 h = 0.78
                 ax.add_patch(mpatches.Rectangle((j - 0.46, y - h / 2), 0.92, h, fc=F3_HETERO, ec="none"))
                 ax.add_patch(mpatches.Rectangle((j - 0.46, y - h / 2), 0.92 * v / 100, h, fc=F3_CYANO, ec="none"))
-                ax.text(j, y, f"{v:.0f}", ha="center", va="center", fontsize=5.4, color="#111111",
+                ax.text(j, y, f"{v:.0f}", ha="center", va="center", fontsize=5.8, color="#111111",
                         path_effects=[__import__("matplotlib.patheffects").patheffects.withStroke(linewidth=1.4, foreground="white")])
             ax.text(-0.65, y, lab, ha="right", va="center", fontsize=6.4)
             y -= 1
@@ -814,7 +823,7 @@ def f3_partition(page, x0, y0, x1, y1, t, cbar_x=None):
             run = 1
             while k + run < len(cols) and cols[k + run][1] == lab:
                 run += 1
-            ax.text(j + (run - 1) / 2, n_rows - 0.35, lab, ha="center", va="bottom", fontsize=4.7,
+            ax.text(j + (run - 1) / 2, n_rows - 0.35, lab, ha="center", va="bottom", fontsize=5.6,
                     linespacing=0.95, style="italic" if lab.startswith(("Micro", "Pseud")) else "normal")
             j += run; k += run
         ax.plot([j0 - 0.42, j - 0.58], [n_rows + 1.05] * 2, color="#555555", lw=0.6, clip_on=False)
@@ -828,7 +837,7 @@ def f3_partition(page, x0, y0, x1, y1, t, cbar_x=None):
     ax.axis("off")
     # key: one row under the table
     kx, ky = x0 - 136, y1 + 30
-    for i, (fc, lab, hatch) in enumerate(((F3_CYANO, "Cyanobacteria (number, % of encoding-MAG coverage)", None),
+    for i, (fc, lab, hatch) in enumerate(((F3_CYANO, "Cyanobacterial share of encoding-MAG coverage (%)", None),
                                           (F3_HETERO, "Other bacteria", None),
                                           ("white", "No detected MAG encodes the module", "////"))):
         x = kx + (0, 196, 268)[i]
@@ -946,13 +955,13 @@ def compose_fig3():
     """Fig 3: A workflow and C conditions (schematics); B function separated from the source
     (PCoA, PERMANOVA R2) yet shared between enrichments about as much as between source
     samples, unlike populations (pair strips, as Fig 2C); D two-metric classification;
-    E who encodes selected modules in each enrichment."""
+    E who encodes selected modules in each enrichment (full width; no panel F since 4 Dec 2026)."""
     import taxonomy as tx
     small_style()
     t, cov_m, _ = enr.two_metric("rpl19")
     # Grid: left column 0-262 (A, B), right column 266-510 (C, D); letters at x = 4 and 266,
     # all on their row's title line. B and D share top (96) and bottom (256) edges.
-    W, H = 510, 522
+    W, H = 510, 548
     pg = Page(W, H)
     pg.title(127, 0, "Functional annotation workflow")
     pg.title(383, 0, "Enrichment conditions")
@@ -973,10 +982,10 @@ def compose_fig3():
     v = f3_two_metrics(axd, t)
     axd.xaxis.label.set_size(6.5); axd.yaxis.label.set_size(6.5)
     axd.tick_params(labelsize=6)
-    pg.letter(4, 282, "E"); pg.title(188, 282, "Partitioning of selected functions between cyanobacteria and other bacteria")
-    f3_partition(pg, 140, 330, 374, 480, t)
-    pg.letter(384, 282, "F"); pg.title(447, 282, "Carriers across enrichments")
-    f3_patterns(pg, 392, 316, 492, 470)
+    pg.letter(4, 282, "E"); pg.title(255, 282, "Partitioning of selected functions between cyanobacteria and other bacteria")
+    # E spans the page (the former panel F, carriers across enrichments, was dropped on 4 Dec 2026;
+    # f3_patterns() and function.carrier_patterns() still compute it)
+    f3_partition(pg, 158, 326, 504, 510, t)
     # schematics: clipped to the inside of their Affinity frames (which carry the letters on
     # their top-left corners), placed in equal code-drawn frames; letters on the title line
     FA, FC = (4, 12, 250, 64), (260, 12, 506, 64)
@@ -1871,7 +1880,7 @@ def compose_fig4():
     tax = rps16_matrix()
     # Grid: left column 0-190 (A, C), right column 196-506 (B, D); letters at x = 4 and 196.
     # C is a compact ordination; D spans the same width as B.
-    W, H = 510, 640
+    W, H = 510, 428
     pg = Page(W, H)
     pg.letter(4, 0, "A")
     pg.title(98, 0, "Parallel enrichments in three media")
@@ -1889,11 +1898,9 @@ def compose_fig4():
     pg.letter(196, 230, "D")
     pg.title(351, 230, "Modules separated by nitrate removal")
     two = f4_two_metrics(pg.ax(240, 248, 504, 402), res, names[["module_name"]])
-    turn, per = med.carrier_turnover()
-    pg.letter(4, 428, "E"); pg.title(127, 428, "MAG turnover in the absence of nitrate")
-    f4_turnover(pg.ax(40, 448, 250, 600), turn)
-    pg.letter(260, 428, "F"); pg.title(383, 428, "MAGs encoding each function, with and without nitrate")
-    f4_carrier_bars(pg.ax(336, 448, 440, 590), per, turn)
+    # Panels E-F (MAG turnover, carriers with and without nitrate) were moved out of the main
+    # figure on 25 Nov 2026: the carrier analysis is Supplementary Figure S19
+    # (supplementary.nvnn_carriers_figure), and the turnover scatter is not used.
     # pairwise dissimilarities (former panel E) are Supplementary Figure S19
     # schematic without its own title line (drawn above at the common size)
     pg.save(C.OUT / "FIG4.pdf", {"fig4A_media_design": ((0, 16, 190, 200), (0, 14, 211, 219))})

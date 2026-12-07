@@ -75,35 +75,58 @@ def s1_accessions() -> None:
                 early.append((f"{cond}_P4_R{int(r.replicate)}", r["sample"]))
             else:
                 early.append((f"{cond}_P5_parent", r["sample"]))
-    order = [(s, s) for s in SAMPLES] + \
-            [(f"W_{i:02d}", f"W_{i:02d}") for i in (1, 6, 7, 10, 13, 14, 15, 18)] + \
-            sorted(early, key=lambda x: (["V", "NV", "NVNN"].index(x[0].split("_")[0]), x[0])) + \
-            [(f"V_P10_R{i}", f"V_P10_R{i}") for i in range(1, 6)] + \
-            [(f"NV_P10_R{i}", f"NV_P10_R{i}") for i in range(1, 6)] + \
-            [(f"NVNN_P10_R{i}", f"NVNN_P10_R{i}") for i in range(1, 5)]
+    # earlier passages of the long-term enrichments (P0, P3, P4), used for the
+    # diversity trajectories of Fig 1B,C; passage from the BioSample sheet
+    early_enr = {"M_68": "P0", "M_70": "P0", "M_74": "P0", "M_76": "P0", "M_79": "P0",
+                 "M_80": "P0", "M_81": "P0", "M_82": "P0", "M_62": "P3", "M_83": "P3",
+                 "M_84": "P3", "M_85": "P3", "M_86": "P3", "M_64": "P4"}
+    # (label used in the paper, passage, NCBI sample name). The NCBI name differs from the
+    # paper's label only for the media cultures sequenced before P10 (deposited as M_ numbers).
+    media_order = sorted(early, key=lambda x: (["V", "NV", "NVNN"].index(x[0].split("_")[0]), x[0]))
+    groups = [
+        ("Reservoir samples (Draycote Water)",
+         [(f"W_{i:02d}", "--", f"W_{i:02d}") for i in (1, 6, 7, 10, 13, 14, 15, 18)]),
+        ("Long-term enrichments, end point",
+         [(s, "end point", s) for s in SAMPLES]),
+        ("Long-term enrichments, earlier passages",
+         [(k, v, k) for k, v in sorted(early_enr.items(), key=lambda x: (x[1], int(x[0][2:])))]),
+        ("Media experiment, parent cultures and intermediate passages",
+         [(lab, lab.split("_")[1], k) for lab, k in media_order]),
+        ("Media experiment, end point",
+         [(f"{c}_P10_R{i}", "P10", f"{c}_P10_R{i}") for c, n in (("V", 5), ("NV", 5), ("NVNN", 4))
+          for i in range(1, n + 1)]),
+    ]
+    order = [(lab, k) for _, g in groups for lab, _, k in g]
     rows = []
-    for s, lab in order:
-        if s in run.index or lab in run.index:
-            k = s if s in run.index else lab
-            rows.append(f"{tex_escape(s)} & {run.loc[k, 'BioSample']} & {run.loc[k, 'Run']} \\\\")
-        else:
-            rows.append(f"{tex_escape(s)} & \\multicolumn{{2}}{{l}}{{\\textit{{in submission}}}} \\\\")
+    for title, g in groups:
+        rows.append(f"\\addlinespace\n\\multicolumn{{5}}{{@{{}}l}}{{\\emph{{{title} ({len(g)})}}}} \\\\")
+        for lab, passage, k in g:
+            if k in run.index:
+                srr = run.loc[k, 'Run']
+                srr = srr if isinstance(srr, str) and srr else r"\textit{in processing}"
+                rows.append(f"{tex_escape(lab)} & {passage} & {tex_escape(k)} & "
+                            f"{run.loc[k, 'BioSample']} & {srr} \\\\")
+            else:
+                rows.append(f"{tex_escape(lab)} & {passage} & \\multicolumn{{3}}{{l}}"
+                            f"{{\\textit{{in submission}}}} \\\\")
     tex = r"""% Sequence accessions, BioProject PRJNA1432497. Regenerate after every
 % deposit: add the runs to data/sra_accessions.csv (Run,BioSample,SampleName).
-\begin{longtable}{@{}lll@{}}
-\caption{\textbf{Sequence accessions for all metagenomic samples.} BioProject
-PRJNA1432497. M, long-term enrichments; W, reservoir samples; V, NV and NVNN,
-media experiment: parent culture of each medium (P0), intermediate passage
-(replicate lineages R1--R5, P4, and the continuing parent line, P5) and end
-point (P10).}
+\begin{longtable}{@{}lllll@{}}
+\caption{\textbf{Metagenomic samples: labels and sequence accessions.} All """ + str(len(order)) + r"""
+shotgun metagenomes are deposited under BioProject PRJNA1432497. \emph{Label}, the name used in the
+text and figures; \emph{NCBI sample}, the sample name of the BioSample record, which differs from the
+label only for the media cultures sequenced before P10. W, reservoir samples; M, long-term enrichments;
+V, NV and NVNN, media experiment (BG11+ with vitamins; without vitamins; without vitamins and nitrate):
+parent culture of each medium (P0), intermediate passage (replicate lineages R1--R5, P4, and the
+continuing parent line, P5) and end point (P10).}
 \label{stab:accessions}\\
 \toprule
-Sample & BioSample & SRA run \\
+Label & Passage & NCBI sample & BioSample & SRA run \\
 \midrule
 \endfirsthead
-\multicolumn{3}{@{}l}{\emph{Supplementary Table~\ref{stab:accessions}, continued}}\\
+\multicolumn{5}{@{}l}{\emph{Supplementary Table~\ref{stab:accessions}, continued}}\\
 \toprule
-Sample & BioSample & SRA run \\
+Label & Passage & NCBI sample & BioSample & SRA run \\
 \midrule
 \endhead
 \bottomrule
@@ -1556,3 +1579,136 @@ def rank_divergence_figure(levels=("phylum", "class", "order", "population")):
     plt.close(fig)
     t.round(4).to_csv(C.OUT / "si" / "S_rank_divergence.csv")
     return t.round(3)
+
+
+# ============================================================================
+# Carriers of the functions that changed without nitrate (SI)
+# ----------------------------------------------------------------------------
+#     outputs/si/S_nvnn_carriers.{pdf,png,csv}
+# Replaces main Fig 4E-F (25 Nov 2026). A: which genomes encode the functions that
+# separated the nitrate-free cultures, for every genome holding >= 1% of NVNN genome
+# coverage. The NVNN-specific Bacteroidota (Kapabacteria PH2015, Ferruginibacter,
+# UKL13-3, UBA2475, UBA1930) co-encode menaquinone, NAD (tryptophan route),
+# pantothenate and the cbb3 oxidase and lack ubiquinone: the count-based rises of
+# these modules are one lineage arriving, not independent selections.
+# B: share of genome coverage held by each function's carriers, with and without
+# nitrate. Biotin (BioU) falls on this measure although it rises on the count-based
+# metric: the abundant picocyanobacteria that encode it decline, while the contig-level
+# call changes because the pathway is 3/4 steps complete on every nitrate-replete
+# assembly and complete (one copy, with Calothrix) on every NVNN assembly.
+# ============================================================================
+NVNN_FUNCS = [("M00175", "Nitrogen fixation"), ("menaquinone", "Menaquinone"),
+              ("M00912", "NAD (from Trp)"), ("M00119", "Pantothenate"), ("M00156", "cbb$_3$ oxidase"),
+              ("ubiquinone", "Ubiquinone"), ("M00950", "Biotin (BioU)"), ("M00597", "Anoxygenic PSII"),
+              ("M00161", "Photosystem II")]
+
+
+def nvnn_carriers_figure(min_share=1.0):
+    import media as med
+    from figures import small_style, CARRIER_COL
+    small_style()
+    cov, enc, _, _ = med.shared_reference()
+    rep = [s for s in med.NITRATE_REPLETE if s in cov.columns and s not in med.LOW_MAPPING]   # NV_P10_R3 excluded throughout
+    nv = list(C.MEDIA_NVNN)
+    x = cov[rep + nv].where(cov[rep + nv] >= C.MAG_DETECT, 0)
+    rel = 100 * x / x.sum()
+    E = enc.fillna(False).astype(bool)
+    E.loc["menaquinone"] = E.reindex(list(med.MENAQUINONE)).any()
+    E.loc["ubiquinone"] = E.reindex(["M00117", "M00128", "M00989"]).fillna(False).any()
+    q = pd.read_csv(DATA / "media_mag_quality.csv", index_col=0)
+    mq = pd.read_csv(DATA / "mag_quality.tsv", sep="\t", index_col=0)
+    genus = pd.concat([q.t_genus, mq.genus]).reindex(rel.index)
+    klass = pd.concat([q.t_class, mq["class"]]).reindex(rel.index)
+    grp = med.carrier_groups(rel.index)
+    sh_nv, sh_rep = rel[nv].mean(axis=1), rel[rep].mean(axis=1)
+    new = x[rep].max(axis=1) < C.MAG_DETECT
+    keep = sh_nv[sh_nv >= min_share].index
+    order = list(CARRIER_COL)
+    keep = sorted(keep, key=lambda g: (order.index(grp[g]), -sh_nv[g]))
+    mods = [m for m, _ in NVNN_FUNCS]
+    tab = E.reindex(mods).loc[:, keep].T.astype(bool)
+    tab.columns = [l for _, l in NVNN_FUNCS]
+    phyl = pd.concat([q.t_phylum, mq.phylum]).reindex(rel.index)
+    lab = [(genus[g] if isinstance(genus[g], str) and genus[g] else
+            f"unnamed {klass[g] if isinstance(klass[g], str) else phyl[g] if isinstance(phyl[g], str) else 'bacterium'}")
+           for g in keep]
+    out = tab.copy()
+    out.insert(0, "genome", keep); out.insert(1, "label", lab); out.insert(2, "group", grp[keep].values)
+    out.insert(3, "share_NVNN", sh_nv[keep].round(2).values); out.insert(4, "share_replete", sh_rep[keep].round(2).values)
+    out.insert(5, "absent_with_nitrate", new[keep].values)
+
+    fig = plt.figure(figsize=(7.1, 4.6))
+    axA = fig.add_axes([0.20, 0.10, 0.36, 0.80])
+    axB = fig.add_axes([0.74, 0.10, 0.17, 0.80])
+    n = len(keep)
+    for i, g in enumerate(keep):
+        y = n - 1 - i
+        for j, m in enumerate(mods):
+            if tab.iloc[i, j]:
+                axA.scatter(j, y, s=26, color=CARRIER_COL[grp[g]], edgecolor="#333333", lw=0.35, zorder=3)
+            else:
+                axA.scatter(j, y, s=4, color="#dddddd", lw=0, zorder=2)
+        axA.text(len(mods) - 0.3, y, f"{sh_nv[g]:.1f}" + ("" if new[g] else f"  ({sh_rep[g]:.1f})"),
+                 va="center", ha="left", fontsize=5.6, color="#333333")
+    axA.text(len(mods) - 0.3, n - 0.2, "% NVNN\n(% +N)", va="bottom", ha="left", fontsize=5.4, color="#555555")
+    axA.set_yticks(range(n)[::-1], [f"{l}" + ("" if new[g] else " †") for l, g in zip(lab, keep)], fontsize=5.8)
+    for t_, g in zip(axA.get_yticklabels(), keep):
+        t_.set_color("#222222" if new[g] else "#7a7a7a")
+    axA.set_xticks(range(len(mods)), tab.columns, rotation=55, ha="left", fontsize=6)
+    axA.xaxis.tick_top()
+    axA.set_xlim(-0.6, len(mods) - 0.4); axA.set_ylim(-0.7, n - 0.3)
+    axA.tick_params(length=0)
+    for sp in axA.spines.values():
+        sp.set_visible(False)
+    letter(axA, "A")
+
+    per = []
+    for m, l in NVNN_FUNCS:
+        if m in ("M00156", "ubiquinone"):
+            continue
+        g = E.columns[E.loc[m].values]
+        for smp in rep + nv:
+            s_ = rel.loc[rel.index.intersection(g), smp].groupby(grp).sum()
+            for k, v in s_.items():
+                per.append(dict(module=l, sample=smp, medium="NVNN" if smp in nv else "replete", group=k, share=v))
+    per = pd.DataFrame(per)
+    from scipy.stats import mannwhitneyu
+    mlist = list(dict.fromkeys(per.module))
+    mean = per.groupby(["module", "medium", "group"]).share.mean()
+    tot = per.groupby(["module", "sample", "medium"]).share.sum().reset_index()
+    ticks, labs, y = [], [], 0
+    stats = []
+    for mod in mlist:
+        for medium, dy in (("replete", 0.2), ("NVNN", -0.2)):
+            left = 0
+            for g, col in CARRIER_COL.items():
+                v = mean.get((mod, medium, g), 0)
+                if v > 0:
+                    axB.barh(y + dy, v, left=left, height=0.36, color=col, lw=0)
+                    left += v
+            pts = tot[(tot.module == mod) & (tot.medium == medium)].share
+            axB.errorbar(pts.mean(), y + dy, xerr=pts.std(ddof=1), fmt="none", ecolor="#222222",
+                         elinewidth=0.6, capsize=1.6, capthick=0.6, zorder=4)
+            axB.text(-1.2, y + dy, "+N" if medium == "replete" else "−N", ha="right", va="center",
+                     fontsize=5.2, color="#666666")
+        a = tot[(tot.module == mod) & (tot.medium == "NVNN")].share
+        b = tot[(tot.module == mod) & (tot.medium == "replete")].share
+        p = mannwhitneyu(a, b, method="exact").pvalue
+        stats.append(dict(module=mod, nvnn=a.mean(), replete=b.mean(), p=p))
+        ticks.append(y); labs.append(f"{mod}\n$p$ = {p:.3f}"); y -= 1
+    axB.set_yticks(ticks, labs, fontsize=5.8, linespacing=1.15)
+    axB.tick_params(axis="y", length=0, pad=12)
+    axB.set_xlim(0, 75)
+    axB.set_xlabel("Genome coverage held by\nthe function's carriers (%)", fontsize=6.2)
+    axB.spines[["top", "right", "left"]].set_visible(False)
+    axB.tick_params(axis="x", labelsize=6)
+    short = {"Alphaproteobacteria": "α-Proteobacteria", "Gammaproteobacteria": "γ-Proteobacteria"}
+    import matplotlib.patches as mpatches
+    hs = [mpatches.Patch(color=c, label=short.get(g, g)) for g, c in CARRIER_COL.items()]
+    axB.legend(handles=hs, loc="upper left", bbox_to_anchor=(1.02, 1.0), fontsize=5.2, frameon=False,
+               handlelength=0.9, handleheight=0.8, handletextpad=0.3, labelspacing=0.2, borderaxespad=0)
+    letter(axB, "B")
+    st = pd.DataFrame(stats).set_index("module").round(4)
+    si_save(fig, "S_nvnn_carriers", out.set_index("genome"))
+    st.to_csv(SI / "S_nvnn_carriers_shares.csv")
+    return out, st

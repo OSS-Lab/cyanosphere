@@ -970,7 +970,7 @@ def carrier_turnover():
         outputs/media_carrier_turnover.csv, outputs/media_carrier_groups.csv"""
     from scipy.stats import mannwhitneyu
     cov, enc, _, _ = shared_reference()
-    rep = [s for s in cov.columns if s.startswith(("V_P10", "NV_P10")) and s not in LOW_MAPPING]
+    rep = [s for s in NITRATE_REPLETE if s in cov.columns and s not in LOW_MAPPING]   # NV_P10_R3 excluded throughout (C.MEDIA_NV)
     nv = list(C.MEDIA_NVNN)
     x = cov[rep + nv].where(cov[rep + nv] >= C.MAG_DETECT, 0)
     rel = 100 * x / x.sum()
@@ -1010,7 +1010,7 @@ def carrier_turnover():
     t.round(4).to_csv(C.OUT / "media_carrier_turnover.csv")
     grp = carrier_groups(rel.index)
     per = []
-    for m in ("M00175", "menaquinone", "M00912", "M00950", "M00597", "M00161"):
+    for m in ("M00175", "menaquinone", "M00912", "M00119", "M00950", "M00597", "M00161"):
         g = E.columns[E.loc[m].values]
         for smp in rep + nv:
             s = rel.loc[g, smp].groupby(grp.reindex(g)).sum()
