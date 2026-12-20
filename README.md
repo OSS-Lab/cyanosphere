@@ -32,6 +32,20 @@ the count-based metric alone.
 with the figures and what they show, and how to apply the two metrics to other metagenomes with
 `analysis/two_metrics.py`.
 
+## System requirements
+
+* Python 3.10 with the packages pinned in `environment.yml` (pandas 2.3, numpy 2.2,
+  scipy 1.15, scikit-learn 1.7, statsmodels 0.14, matplotlib 3.10, scikit-bio 0.7.3,
+  PyMuPDF >= 1.24), installed with conda or mamba.
+* Tested on macOS 15.3 (Apple silicon, arm64), from a fresh clone. The code is plain Python
+  with no OS-specific calls, so any platform with conda-forge builds of these packages
+  (Linux, macOS, Windows) should work.
+* No non-standard hardware. The analysis runs on a normal laptop. Only the
+  read-processing jobs in `pipeline/` need an HPC cluster, and their outputs are already in
+  `data/`.
+* Typical install time: under a minute for `conda env create` (34 s measured on a laptop
+  with a warm conda cache; a few minutes when packages are downloaded for the first time).
+
 ## Quick start
 
 ```bash
@@ -47,7 +61,7 @@ python supplementary.py   # SI tables and figures
 python figures.py         # composes Figs 1-4 (outputs/FIG1-4.pdf)
 ```
 
-The five commands take a few minutes on a laptop, read only `data/`, write only
+The five commands take about 3.5 minutes on a laptop (measured on an Apple M-series MacBook), read only `data/`, write only
 `outputs/` (created on the first run, not tracked), and use fixed random seeds,
 so a fresh clone regenerates every number, table and figure panel in the paper.
 
@@ -136,12 +150,13 @@ the paper's Methods.
 
 ## Data availability
 
-Raw reads of the eight enrichment end-points and the fourteen media samples are
-at NCBI under BioProject PRJNA1432497 (`data/sra_accessions.csv`); the eight
-reservoir metagenomes (W samples) are to be deposited before publication. The
-88 dereplicated MAGs have BioSample accessions under the same BioProject
-(`data/mag_biosample_accessions.tsv`). anvi'o databases and other large
-intermediates are archived separately (see the paper's Data availability statement).
+Raw reads of all 65 metagenomes (8 reservoir samples, 22 from the long-term enrichments and
+35 from the media experiment) are at NCBI under BioProject PRJNA1432497, with BioSample and
+SRA run accessions in `data/sra_accessions.csv` (Supplementary Table S9 of the paper). The 88
+dereplicated MAGs have BioSample accessions under the same BioProject
+(`data/mag_biosample_accessions.tsv`). anvi'o contigs and profile databases, KO and module
+tables and EcoPhylo trees are archived at Zenodo,
+doi:[10.5281/zenodo.24371787](https://doi.org/10.5281/zenodo.24371787).
 
 ## Citation and licence
 

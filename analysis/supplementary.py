@@ -434,6 +434,8 @@ SI.mkdir(exist_ok=True)
 SRC_C, ENR_C = "#55558f", "#8fd0b0"
 MEDIA_C = {"V": "#6aae6a", "NV": "#f28468", "NVNN": "#e377b8"}
 RANKS = ["phylum", "class", "order", "family", "genus", "species"]
+CONV_LEVELS = ["phylum", "class", "order", "family", "genus", "species", "population"]
+DETECT = 0.001
 
 
 def si_save(fig, stem, table=None):
@@ -1218,9 +1220,6 @@ def main() -> None:
     print(dispersion_by_rank().to_string())
 
 
-if __name__ == "__main__":
-    main()
-
 
 # ============================================================================
 # Within-group spread as a function of taxonomic rank (SI)
@@ -1253,6 +1252,7 @@ def dispersion_by_rank():
             pairs += [dict(level=lev, group=g, d=float(v)) for v in d]
         rows.append(rec)
     t = pd.DataFrame(rows).set_index("level")
+    pr = pd.DataFrame(pairs)
     rng = np.random.default_rng(0)
     fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.7))
     x = np.arange(len(levels))
@@ -1712,3 +1712,7 @@ def nvnn_carriers_figure(min_share=1.0):
     si_save(fig, "S_nvnn_carriers", out.set_index("genome"))
     st.to_csv(SI / "S_nvnn_carriers_shares.csv")
     return out, st
+
+
+if __name__ == "__main__":
+    main()
